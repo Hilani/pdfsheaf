@@ -223,8 +223,13 @@ priv fn Doc.read_object(mut d: Doc, at: u64) -> Parsed fails { Error } {
         if end == n { end = std.bytes.find(d.data, body, n, b"endobj") }
         d.charge(end - body)?
         len = end - body
-        if len > 0 && d.data[body + len - 1] == '\n' { len -= 1 }
-        if len > 0 && d.data[body + len - 1] == '\r' { len -= 1 }
+        // The line end before `endstream` is no data. In a file whose lines end with a line feed, a
+        // return before it is.
+        let after = end + 9
+        let feeds = after < n && d.data[after] == '\n'
+        let fed = len > 0 && d.data[body + len - 1] == '\n'
+        if fed { len -= 1 }
+        if len > 0 && d.data[body + len - 1] == '\r' && !(fed && feeds) { len -= 1 }
     }
     Parsed { num: num32, gen: gen32, obj: .Stream(Stream { dict, data: .Span { off: body, len } }), end: body + len }
 }
@@ -270,6 +275,8 @@ priv fn Doc.load_all(mut d: Doc) fails { Error } {
     let encrypt = ref_of(d.trailer, "Encrypt") ?? 0
     let lost: Vec<u64> = []
     let packed: Vec<u64> = []
+    // Streams whose length is in an object stream. They are read again when it is known.
+    let later: Vec<(u64, u64)> = []
     for i in 0..count {
         match kept[i].place {
             .Free => {}
@@ -281,7 +288,10 @@ priv fn Doc.load_all(mut d: Doc) fails { Error } {
                 }
                 match move got {
                     .Some(x) => {
-                        if x.num == kept[i].num { d.keep(i, move x, encrypt) } else { lost.push(i) }
+                        if x.num != kept[i].num { lost.push(i) } else {
+                            if x.obj is .Stream(s) && ref_of(s.dict, "Length") is .Some(n) && d.slot(n) is .Some(j) && kept[j].place is .In { .. } { later.push((i, off)) }
+                            d.keep(i, move x, encrypt)
+                        }
                     }
                     .None => lost.push(i)
                 }
@@ -291,18 +301,28 @@ priv fn Doc.load_all(mut d: Doc) fails { Error } {
     if !lost.is_empty() { d.recover(lost, encrypt)? }
     d.unpack(kept, move packed)?
     if d.rebuilt { d.unpack_everything()? }
+    for x in later {
+        let got = try { Option.Some(d.read_object(x.1)?) } catch {
+            Error.Limit(m) => fail Error.Limit(m)
+            _ => Option<Parsed>.None
+        }
+        if move got is .Some(y) { d.keep(x.0, move y, encrypt) }
+    }
     d.waiting.clear()
     d.drop_dangling()
     if d.root().is_none() || !d.has_pages() { d.find_catalog() }
     d.list_pages()?
-    if !d.is_locked() { d.settle_root()? }
+    if !d.is_locked() { d.settle_root()?; d.settle_fields() }
 }
 
 /// Makes sure the trailer refers to a catalog, so nothing later has to do without one.
 priv fn Doc.settle_root(mut d: Doc) fails { Error } {
     let direct: Option<Dict> = .None
     if d.root() is .Some(r) {
-        if ref_of(d.trailer, "Root") is .Some(n) && d.at(n) is .Dict(_) && !d.pages.contains(n) { return }
+        if ref_of(d.trailer, "Root") is .Some(n) && d.at(n) is .Dict(x) && !d.pages.contains(n) {
+            if !is_named(x, "Type", "Catalog") { let _ = d.set_key(n, "Type", .Name("Catalog")) }
+            return
+        }
         direct = .Some(r.to_owned())
     } else {
         if d.pages.is_empty() { fail .Malformed("there is no document catalog and there are no pages") }

@@ -27,6 +27,9 @@ Most of the changes are of use to bpypdf too, and may go there.
 - The engine remembers which pages were removed. Before, it left out every page object that was not in the page tree.
 - A file can be without pages. Then other page objects in it are not taken for its pages.
 
+- A stream whose `/Length` is in an object stream has its real length. Before, a last byte that looks like a line end was cut off.
+- Pages without `/MediaBox` or `/Resources` and a catalog without `/Type` get them.
+- Form fields that are only listed by their places are put into the tree.
 - A cross-reference table that begins at 1 with the entry of object 0 is read as beginning at 0.
 - An inline image whose end is not clear no longer hides the rest of the page.
 

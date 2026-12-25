@@ -161,6 +161,45 @@ describe("nothing of a removed page comes back", () => {
   });
 });
 
+describe("files with gaps", () => {
+  it("get what every page and catalog must have", async () => {
+    const doc = await PDF.open(pdf(["<</Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", "<</Type/Page/Parent 2 0 R>>"]));
+    const bytes = plain(doc);
+    for (const text of ["/Type /Catalog", "/MediaBox [0 0 612 792]", "/Resources <<>>"]) expect(includes(bytes, text), text).toBe(true);
+  });
+
+  it("keep fields that their parent does not list", async () => {
+    const at = (y: number): string => `/Parent 6 0 R/Subtype/Widget/Rect[0 ${y} 9 ${y + 9}]/P 4 0 R/AS/Off/AP<</N<</a${y} 9 0 R>>>>`;
+    const doc = await PDF.open(pages(["x"], "/AcroForm<</Fields[7 0 R 8 0 R]>>", [
+      "<</FT/Btn/T(veg)/V/a0>>", `<<${at(0)}>>`, `<<${at(20)}>>`, stream("", "/Type/XObject/Subtype/Form/BBox[0 0 9 9]"),
+    ], "/Annots[7 0 R 8 0 R]"));
+    expect([...new Set(names(doc))]).toEqual(["veg@0"]);
+    const part = doc.extract(0);
+    expect(names(part)).toEqual(["veg@0"]);
+    expect(part.fields()[0]?.states).toEqual(["a0", "a20", "Off"]);
+  });
+
+  it("keep the last byte of a stream whose length is stored elsewhere", async () => {
+    // A line feed before `endstream`, returns elsewhere. So only the stored length tells whether the last return is data.
+    let text = "%PDF-1.7\r\n";
+    const at: number[] = [];
+    const add = (num: number, body: string): void => { at[num] = text.length; text += `${num} 0 obj\r\n${body}\r\nendobj\r\n`; };
+    add(1, "<</Type/Catalog/Pages 2 0 R/Names<</EmbeddedFiles<</Names[(a)3 0 R]>>>>>>");
+    add(2, "<</Type/Pages/Kids[]/Count 0>>");
+    add(3, "<</Type/Filespec/F(a)/EF<</F 4 0 R>>>>");
+    add(4, "<</Type/EmbeddedFile/Length 6 0 R>>stream\r\nAB\r\nendstream");
+    add(5, "<</Type/ObjStm/N 1/First 4/Length 5>>stream\r\n6 0 3\r\nendstream");
+    const place = (type: number, a: number, b: number): string => String.fromCharCode(type, a >> 8, a & 255, b);
+    const table = [place(0, 0, 0), ...[1, 2, 3, 4, 5].map((n) => place(1, at[n] as number, 0)), place(2, 5, 0), place(1, text.length, 0)].join("");
+    const start = text.length;
+    add(7, `<</Type/XRef/Size 8/W[1 2 1]/Root 1 0 R/Length ${table.length}>>stream\r\n${table}\r\nendstream`);
+    text += `startxref\r\n${start}\r\n%%EOF`;
+    const doc = await PDF.open(Uint8Array.from(text, (c) => c.charCodeAt(0)));
+    expect(doc.info().warnings).toEqual([]);
+    expect(Array.from(doc.attachments()[0]?.data() ?? [])).toEqual([65, 66, 13]);
+  });
+});
+
 describe("what a page draws comes along", () => {
   const form = (data: string, more = ""): string => stream(data, `/Type/XObject/Subtype/Form/BBox[0 0 99 99]${more}`);
   const type3 = "<</Type/Font/Subtype/Type3/FontBBox[0 0 9 9]/FontMatrix[1 0 0 1 0 0]/FirstChar 97/LastChar 97/Widths[9]/Encoding<</Differences[97/a]>>/CharProcs<</a 11 0 R>>>>";

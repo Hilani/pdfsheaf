@@ -30,6 +30,14 @@ pub fn Doc.list_pages(mut d: Doc) fails { Error } {
         d.moved = true
         if !found.is_empty() { d.warn("The page tree is damaged; pages are listed in file order") }
     }
+    // What every page must have. Without it, each reader makes up its own.
+    for p in found {
+        let bare = false
+        let open = false
+        if as_dict(d.at(p)) is .Some(x) { bare = !x.has("Resources"); open = !x.has("MediaBox") }
+        if bare { let _ = d.set_key(p, "Resources", .Dict(Dict.new())) }
+        if open { let _ = d.set_key(p, "MediaBox", LETTER.obj()) }
+    }
     d.pages = found
 }
 

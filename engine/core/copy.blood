@@ -309,7 +309,8 @@ priv fn Doc.adopt_fields(mut d: Doc, src: Doc, mut im: Import, list: [u64]) fail
     // Up from each place to the top field, there and here. `touched` holds the fields with new kids.
     let tops: Vec<u32> = []
     let touched: Vec<u32> = []
-    let marked: Set<u32> = Set.new()
+    // What comes below each of them. A field does not always list what says that it belongs to it.
+    let below: Map<u32, Vec<u32>> = Map.new()
     let seen: Set<u32> = Set.new()
     for place in places {
         let at = place
@@ -325,7 +326,8 @@ priv fn Doc.adopt_fields(mut d: Doc, src: Doc, mut im: Import, list: [u64]) fail
             }
             if !fresh && seen.contains(at) { break }
             let _ = seen.insert(at)
-            if marked.insert(up) { touched.push(up) }
+            if !below.contains(up) { touched.push(up) }
+            let _ = below.update_or_insert(up, { => [at] }, { mut list => list.push(at) })
             at = up
         }
     }
@@ -334,8 +336,10 @@ priv fn Doc.adopt_fields(mut d: Doc, src: Doc, mut im: Import, list: [u64]) fail
         let new = im.map[up.to_u64()]
         let kids: Vec<Obj> = []
         let keep: Vec<bool> = []
+        let listed: Set<u32> = Set.new()
         if as_dict(src.at(up)) is .Some(x) && src.get(x, "Kids") is .Array(xs) {
             for k in xs {
+                if k is .Ref { num, .. } { let _ = listed.insert(num) }
                 let there = if k is .Ref { num, .. } && im.live.contains(num) { im.map[num.to_u64()] } else { 0 }
                 kids.push(Obj.Ref { num: there, gen: 0 })
                 keep.push(there != 0)
@@ -348,6 +352,9 @@ priv fn Doc.adopt_fields(mut d: Doc, src: Doc, mut im: Import, list: [u64]) fail
                 d.carry_queue(src, mut im)?
                 let _ = d.set_key(new, "Opt", .Array(move here))
             }
+        }
+        for k in below.lookup(up) ?? [] {
+            if listed.insert(k) { kids.push(Obj.Ref { num: im.map[k.to_u64()], gen: 0 }); keep.push(true) }
         }
         if !kids.is_empty() { d.set_kids(new, kids, keep) }
     }
