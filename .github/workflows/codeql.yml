@@ -12,6 +12,8 @@ permissions:
 
 jobs:
   analyze:
+    # GitHub scans private repositories only with a paid plan.
+    if: github.event_name == 'schedule' || !github.event.repository.private
     runs-on: ubuntu-24.04
     permissions:
       contents: read
