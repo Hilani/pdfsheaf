@@ -1,0 +1,332 @@
+/// Characters from embedded font files, for PDFs that do not say what their codes mean. Added for pdfsheaf.
+///
+/// Font files are read with checks at every step: anything outside the file reads as zero, and every
+/// count is bounded by the size of the file.
+namespace bpypdf
+
+/// The strings that every CFF font knows by number (Adobe Technical Note 5176, appendix A).
+priv const CFF_STRINGS: [str; 391] = [
+    ".notdef", "space", "exclam", "quotedbl", "numbersign", "dollar", "percent", "ampersand", "quoteright",
+    "parenleft", "parenright", "asterisk", "plus", "comma", "hyphen", "period", "slash", "zero", "one", "two",
+    "three", "four", "five", "six", "seven", "eight", "nine", "colon", "semicolon", "less", "equal", "greater",
+    "question", "at", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R",
+    "S", "T", "U", "V", "W", "X", "Y", "Z", "bracketleft", "backslash", "bracketright", "asciicircum",
+    "underscore", "quoteleft", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p",
+    "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "braceleft", "bar", "braceright", "asciitilde",
+    "exclamdown", "cent", "sterling", "fraction", "yen", "florin", "section", "currency", "quotesingle",
+    "quotedblleft", "guillemotleft", "guilsinglleft", "guilsinglright", "fi", "fl", "endash", "dagger",
+    "daggerdbl", "periodcentered", "paragraph", "bullet", "quotesinglbase", "quotedblbase", "quotedblright",
+    "guillemotright", "ellipsis", "perthousand", "questiondown", "grave", "acute", "circumflex", "tilde",
+    "macron", "breve", "dotaccent", "dieresis", "ring", "cedilla", "hungarumlaut", "ogonek", "caron", "emdash",
+    "AE", "ordfeminine", "Lslash", "Oslash", "OE", "ordmasculine", "ae", "dotlessi", "lslash", "oslash", "oe",
+    "germandbls", "onesuperior", "logicalnot", "mu", "trademark", "Eth", "onehalf", "plusminus", "Thorn",
+    "onequarter", "divide", "brokenbar", "degree", "thorn", "threequarters", "twosuperior", "registered",
+    "minus", "eth", "multiply", "threesuperior", "copyright", "Aacute", "Acircumflex", "Adieresis", "Agrave",
+    "Aring", "Atilde", "Ccedilla", "Eacute", "Ecircumflex", "Edieresis", "Egrave", "Iacute", "Icircumflex",
+    "Idieresis", "Igrave", "Ntilde", "Oacute", "Ocircumflex", "Odieresis", "Ograve", "Otilde", "Scaron",
+    "Uacute", "Ucircumflex", "Udieresis", "Ugrave", "Yacute", "Ydieresis", "Zcaron", "aacute", "acircumflex",
+    "adieresis", "agrave", "aring", "atilde", "ccedilla", "eacute", "ecircumflex", "edieresis", "egrave",
+    "iacute", "icircumflex", "idieresis", "igrave", "ntilde", "oacute", "ocircumflex", "odieresis", "ograve",
+    "otilde", "scaron", "uacute", "ucircumflex", "udieresis", "ugrave", "yacute", "ydieresis", "zcaron",
+    "exclamsmall", "Hungarumlautsmall", "dollaroldstyle", "dollarsuperior", "ampersandsmall", "Acutesmall",
+    "parenleftsuperior", "parenrightsuperior", "twodotenleader", "onedotenleader", "zerooldstyle",
+    "oneoldstyle", "twooldstyle", "threeoldstyle", "fouroldstyle", "fiveoldstyle", "sixoldstyle",
+    "sevenoldstyle", "eightoldstyle", "nineoldstyle", "commasuperior", "threequartersemdash", "periodsuperior",
+    "questionsmall", "asuperior", "bsuperior", "centsuperior", "dsuperior", "esuperior", "isuperior",
+    "lsuperior", "msuperior", "nsuperior", "osuperior", "rsuperior", "ssuperior", "tsuperior", "ff", "ffi",
+    "ffl", "parenleftinferior", "parenrightinferior", "Circumflexsmall", "hyphensuperior", "Gravesmall",
+    "Asmall", "Bsmall", "Csmall", "Dsmall", "Esmall", "Fsmall", "Gsmall", "Hsmall", "Ismall", "Jsmall",
+    "Ksmall", "Lsmall", "Msmall", "Nsmall", "Osmall", "Psmall", "Qsmall", "Rsmall", "Ssmall", "Tsmall",
+    "Usmall", "Vsmall", "Wsmall", "Xsmall", "Ysmall", "Zsmall", "colonmonetary", "onefitted", "rupiah",
+    "Tildesmall", "exclamdownsmall", "centoldstyle", "Lslashsmall", "Scaronsmall", "Zcaronsmall",
+    "Dieresissmall", "Brevesmall", "Caronsmall", "Dotaccentsmall", "Macronsmall", "figuredash",
+    "hypheninferior", "Ogoneksmall", "Ringsmall", "Cedillasmall", "questiondownsmall", "oneeighth",
+    "threeeighths", "fiveeighths", "seveneighths", "onethird", "twothirds", "zerosuperior", "foursuperior",
+    "fivesuperior", "sixsuperior", "sevensuperior", "eightsuperior", "ninesuperior", "zeroinferior",
+    "oneinferior", "twoinferior", "threeinferior", "fourinferior", "fiveinferior", "sixinferior",
+    "seveninferior", "eightinferior", "nineinferior", "centinferior", "dollarinferior", "periodinferior",
+    "commainferior", "Agravesmall", "Aacutesmall", "Acircumflexsmall", "Atildesmall", "Adieresissmall",
+    "Aringsmall", "AEsmall", "Ccedillasmall", "Egravesmall", "Eacutesmall", "Ecircumflexsmall",
+    "Edieresissmall", "Igravesmall", "Iacutesmall", "Icircumflexsmall", "Idieresissmall", "Ethsmall",
+    "Ntildesmall", "Ogravesmall", "Oacutesmall", "Ocircumflexsmall", "Otildesmall", "Odieresissmall",
+    "OEsmall", "Oslashsmall", "Ugravesmall", "Uacutesmall", "Ucircumflexsmall", "Udieresissmall",
+    "Yacutesmall", "Thornsmall", "Ydieresissmall", "001.000", "001.001", "001.002", "001.003", "Black", "Bold",
+    "Book", "Light", "Medium", "Regular", "Roman", "Semibold",
+]
+
+priv fn be16(d: [u8], at: u64) -> u64 { if at + 2 <= d.len() { d[at].to_u64() << 8 | d[at + 1].to_u64() } else { 0 } }
+priv fn be32(d: [u8], at: u64) -> u64 { be16(d, at) << 16 | be16(d, at + 2) }
+priv fn byte_at(d: [u8], at: u64) -> u64 { if at < d.len() { d[at].to_u64() } else { 0 } }
+
+// ---- CFF -------------------------------------------------------------------------------------
+
+/// A list of byte strings in a CFF file.
+@derive(Copy)
+priv struct CffIndex { count: u64, size: u64, offsets: u64, data: u64, end: u64 }
+
+priv fn cff_offset(d: [u8], at: u64, size: u64) -> u64 {
+    let v: u64 = 0
+    for i in 0..size { v = v << 8 | byte_at(d, at + i) }
+    v
+}
+
+priv fn cff_index(d: [u8], at: u64) -> CffIndex {
+    let count = be16(d, at)
+    let size = std.num.clamp(byte_at(d, at + 2), 1, 4)
+    if count == 0 || at >= d.len() { return CffIndex { count: 0, size: 1, offsets: at, data: at, end: at + 2 } }
+    let offsets = at + 3
+    // Offsets count from one.
+    let data = offsets + (count + 1) * size - 1
+    CffIndex { count, size, offsets, data, end: std.num.min(data + cff_offset(d, offsets + count * size, size), d.len()) }
+}
+
+priv fn CffIndex.item(x: CffIndex, d: [u8], i: u64) -> [u8] from { d } {
+    if i >= x.count { return d[..0] }
+    let from = std.num.min(x.data + cff_offset(d, x.offsets + i * x.size, x.size), d.len())
+    let to = std.num.min(x.data + cff_offset(d, x.offsets + (i + 1) * x.size, x.size), d.len())
+    if from < to { d[from..to] } else { d[..0] }
+}
+
+/// What is needed from a CFF file: how many glyphs it has, and the number of the name of each.
+priv struct Cff { names: Vec<u64>, strings: CffIndex, encoding: u64, cid: bool }
+
+priv fn read_cff(d: [u8]) -> Option<Cff> {
+    if d.len() < 8 || d[0] != 1 { return .None }
+    let tops = cff_index(d, cff_index(d, d[2].to_u64()).end)
+    let strings = cff_index(d, tops.end)
+    let top = tops.item(d, 0)
+    let charset: u64 = 0
+    let encoding: u64 = 0
+    let glyphs: u64 = 0
+    let cid = false
+    let last: u64 = 0
+    let p: u64 = 0
+    while p < top.len() {
+        let b = top[p].to_u64()
+        p += 1
+        if b == 28 { last = be16(top, p); p += 2 }
+        else if b == 29 { last = be32(top, p); p += 4 }
+        else if b == 30 { while p < top.len() && (top[p] & 15) != 15 && (top[p] >> 4) != 15 { p += 1 }; p += 1 }
+        else if b >= 32 && b <= 246 { last = if b >= 139 { b - 139 } else { 0 } }
+        else if b >= 247 && b <= 250 { last = (b - 247) * 256 + byte_at(top, p) + 108; p += 1 }
+        else if b >= 251 && b <= 254 { last = 0; p += 1 }
+        else if b == 12 { if byte_at(top, p) == 30 { cid = true }; p += 1 }
+        else if b == 15 { charset = last }
+        else if b == 16 { encoding = last }
+        else if b == 17 { glyphs = last }
+    }
+    if glyphs == 0 { return .None }
+    let count = cff_index(d, glyphs).count
+    let names: Vec<u64> = [0]
+    if charset == 0 {
+        for i in 1..std.num.min(std.num.max(count, 1), 229) { names.push(i) }
+    } else if charset > 2 {
+        let kind = byte_at(d, charset)
+        let q = charset + 1
+        while names.len() < count && q < d.len() {
+            let first = be16(d, q)
+            q += 2
+            let more: u64 = 0
+            if kind == 1 { more = byte_at(d, q); q += 1 } else if kind == 2 { more = be16(d, q); q += 2 }
+            for k in 0..=more { if names.len() < count { names.push(first + k) } }
+        }
+    }
+    .Some(Cff { names, strings, encoding, cid })
+}
+
+priv fn Cff.name(c: Cff, d: [u8], sid: u64) -> str {
+    if sid < CFF_STRINGS.len() { return CFF_STRINGS[sid].clone() }
+    std.text.from_utf8_lossy(c.strings.item(d, sid - CFF_STRINGS.len()))
+}
+
+/// The encoding that a CFF font brings along, for simple fonts without one in the PDF.
+priv fn cff_encoding(d: [u8], mut m: CodeMap) {
+    let c = read_cff(d) ?? return
+    if c.cid || c.encoding < 2 { return }
+    let kind = byte_at(d, c.encoding)
+    let count = byte_at(d, c.encoding + 1)
+    let p = c.encoding + 2
+    let glyph: u64 = 1
+    for c2 in 0..256u32 { m.put(c2, 0) }
+    for _ in 0..count {
+        let first = byte_at(d, p)
+        p += 1
+        let more: u64 = 0
+        if (kind & 127) == 1 { more = byte_at(d, p); p += 1 }
+        for k in 0..=more {
+            if glyph < c.names.len() && first + k < 256 { put_glyph(mut m, (first + k).to_u32(), c.name(d, c.names[glyph])) }
+            glyph += 1
+        }
+    }
+    if kind >= 128 {
+        let extra = byte_at(d, p)
+        for i in 0..extra { put_glyph(mut m, byte_at(d, p + 1 + i * 3).to_u32(), c.name(d, be16(d, p + 2 + i * 3))) }
+    }
+}
+
+/// The character of each glyph of a CFF font, from the names of its glyphs.
+priv fn cff_chars(d: [u8]) -> Vec<u32> {
+    let c = read_cff(d) ?? return []
+    if c.cid { return [] }
+    [glyph_char(c.name(d, sid)) for sid in c.names]
+}
+
+// ---- TrueType --------------------------------------------------------------------------------
+
+/// The character of each glyph of a TrueType or OpenType font, read backwards from its `cmap` table.
+priv fn truetype_chars(d: [u8]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let tables = be16(d, 4)
+    let cmap: u64 = 0
+    for i in 0..tables { if be32(d, 12 + i * 16) == 0x636d6170 { cmap = be32(d, 20 + i * 16); break } }
+    if cmap == 0 || cmap >= d.len() { return out }
+    // The widest Unicode table there is.
+    let best: u64 = 0
+    let score: u64 = 0
+    for i in 0..be16(d, cmap + 2) {
+        let platform = be16(d, cmap + 4 + i * 8)
+        let encoding = be16(d, cmap + 6 + i * 8)
+        let at = cmap + be32(d, cmap + 8 + i * 8)
+        let kind = be16(d, at)
+        let unicode = platform == 0 && encoding != 5 || platform == 3 && (encoding == 1 || encoding == 10)
+        let worth: u64 = if !unicode { 0 } else if kind == 12 { 2 } else if kind == 4 { 1 } else { 0 }
+        if worth > score { score = worth; best = at }
+        if i > 100 { break }
+    }
+    if score == 2 {
+        for g in 0..std.num.min(be32(d, best + 12), d.len() / 12) {
+            let from = be32(d, best + 16 + g * 12)
+            let to = std.num.min(be32(d, best + 20 + g * 12), 0x10ffff)
+            let glyph = be32(d, best + 24 + g * 12)
+            for c in from..(std.num.max(to + 1, from)) { if !put_char(mut out, glyph + (c - from), c) { break } }
+        }
+    } else if score == 1 {
+        let segments = be16(d, best + 6) / 2
+        let ends = best + 14
+        let starts = ends + segments * 2 + 2
+        let deltas = starts + segments * 2
+        let places = deltas + segments * 2
+        for s in 0..std.num.min(segments, d.len() / 8) {
+            let from = be16(d, starts + s * 2)
+            let to = be16(d, ends + s * 2)
+            let delta = be16(d, deltas + s * 2)
+            let place = be16(d, places + s * 2)
+            for c in from..(std.num.max(to + 1, from)) {
+                let glyph = if place == 0 { (c + delta) & 0xffff } else {
+                    let g = be16(d, places + s * 2 + place + (c - from) * 2)
+                    if g == 0 { 0 } else { (g + delta) & 0xffff }
+                }
+                let _ = put_char(mut out, glyph, c)
+            }
+        }
+    }
+    out
+}
+
+/// Remembers the first character of a glyph. False when there can be no such glyph.
+priv fn put_char(mut out: Vec<u32>, glyph: u64, c: u64) -> bool {
+    if glyph > 0xffff { return false }
+    if glyph == 0 || c < 32 || c >= 0xd800 && c < 0xf900 || c == 0xffff { return true }
+    if glyph >= out.len() { out.reserve(glyph + 1 - out.len()); while out.len() <= glyph { out.push(0) } }
+    if out[glyph] == 0 { out[glyph] = c.to_u32() }
+    true
+}
+
+// ---- Ligatures and letter forms --------------------------------------------------------------
+
+/// Letters for the Hebrew and Arabic presentation forms from U+FB1D and from U+FE70 on: the first in
+/// the upper half, the second in the lower half. Zero leaves a character as it is. From Unicode's NFKC.
+priv const FORMS_FB: [u32; 739] = [
+    98108852, 0, 99747255, 98697216, 97517568, 97714176, 97779712, 98238464, 98304000, 98369536, 99090432,
+    99221504, 2818048, 99157441, 99157442, 0, 0, 97519031, 97519032, 97519036, 97584572, 97650108, 97715644,
+    97781180, 97846716, 97912252, 0, 98043324, 98108860, 98174396, 98239932, 98305468, 0, 98436540, 0,
+    98567612, 98633148, 0, 98764220, 98829756, 0, 98960828, 99026364, 99091900, 99157436, 99222972, 97846713,
+    97584575, 98239935, 98829759, 97519068, 108068864, 108068864, 108724224, 108724224, 108724224, 108724224,
+    108920832, 108920832, 108920832, 108920832, 109051904, 109051904, 109051904, 109051904, 108658688,
+    108658688, 108658688, 108658688, 108986368, 108986368, 108986368, 108986368, 108593152, 108593152,
+    108593152, 108593152, 111411200, 111411200, 111411200, 111411200, 111542272, 111542272, 111542272,
+    111542272, 109314048, 109314048, 109314048, 109314048, 109248512, 109248512, 109248512, 109248512,
+    109445120, 109445120, 109445120, 109445120, 109510656, 109510656, 109510656, 109510656, 109903872,
+    109903872, 109838336, 109838336, 109969408, 109969408, 109576192, 109576192, 110624768, 110624768,
+    110166016, 110166016, 111738880, 111738880, 111738880, 111738880, 112132096, 112132096, 112132096,
+    112132096, 112394240, 112394240, 112394240, 112394240, 112263168, 112263168, 112263168, 112263168,
+    112852992, 112852992, 112918528, 112918528, 112918528, 112918528, 113246208, 113246208, 113311744,
+    113311744, 113311744, 113311744, 113115136, 113115136, 113115136, 113115136, 114425856, 114425856,
+    114491392, 114491392, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 112001024, 112001024, 112001024, 112001024, 113704960, 113704960, 113639424, 113639424,
+    113770496, 113770496, 113706612, 113967104, 113967104, 113573888, 113573888, 113836032, 113836032,
+    114294784, 114294784, 114294784, 114294784, 105447424, 105447424, 103155239, 103155239, 103155413,
+    103155413, 103155272, 103155272, 103155399, 103155399, 103155398, 103155398, 103155400, 103155400,
+    103155408, 103155408, 103155408, 103155273, 103155273, 103155273, 114032640, 114032640, 114032640,
+    114032640, 103155244, 103155245, 103155269, 103155273, 103155274, 103286316, 103286317, 103286318,
+    103286341, 103286345, 103286346, 103417388, 103417389, 103417390, 103417413, 103417417, 103417418,
+    103482924, 103482949, 103482953, 103482954, 103548461, 103548485, 103613996, 103614021, 103679532,
+    103679533, 103679557, 104007212, 104007213, 104007214, 104007237, 104138285, 104138309, 104203820,
+    104203821, 104203822, 104203845, 104269357, 104269381, 104334917, 104400428, 104400453, 104465964,
+    104465989, 104924716, 104924717, 104924718, 104924741, 104924745, 104924746, 104990253, 104990277,
+    104990281, 104990282, 105055783, 105055788, 105055789, 105055790, 105055812, 105055813, 105055817,
+    105055818, 105121324, 105121325, 105121326, 105121349, 105121353, 105121354, 105186860, 105186861,
+    105186862, 105186885, 105186889, 105186890, 105252396, 105252397, 105252398, 105252421, 105252425,
+    105252426, 105317932, 105317957, 105317961, 105317962, 105514540, 105514541, 105514542, 105514565,
+    105514569, 105514570, 103810672, 103876208, 105449072, 0, 0, 0, 0, 0, 0, 103155249, 103155250, 103155269,
+    103155270, 103155273, 103155274, 103286321, 103286322, 103286341, 103286342, 103286345, 103286346,
+    103417393, 103417394, 103417413, 103417414, 103417417, 103417418, 103482929, 103482930, 103482949,
+    103482950, 103482953, 103482954, 104924745, 104924746, 104990281, 104990282, 105055783, 105055812,
+    105055813, 105055817, 105055818, 105121349, 105121353, 105121354, 105186855, 105186885, 105252401,
+    105252402, 105252421, 105252422, 105252425, 105252426, 105449072, 105514545, 105514546, 105514565,
+    105514566, 105514569, 105514570, 103155244, 103155245, 103155246, 103155269, 103155271, 103286316,
+    103286317, 103286318, 103286341, 103286343, 103417388, 103417389, 103417390, 103417413, 103417415,
+    103482949, 103548461, 103548485, 103613996, 103614021, 103679532, 103679557, 104007212, 104007213,
+    104007214, 104007237, 104138285, 104138286, 104138309, 104203820, 104203821, 104203822, 104203845,
+    104269357, 104334917, 104400428, 104400453, 104465964, 104465989, 104924716, 104924717, 104924718,
+    104924741, 104990253, 104990277, 105055788, 105055789, 105055790, 105055812, 105055813, 105121324,
+    105121325, 105121326, 105121349, 105121351, 105186860, 105186861, 105186862, 105186885, 105252396,
+    105252397, 105252398, 105252421, 105252423, 105317932, 105317957, 105318000, 105514540, 105514541,
+    105514542, 105514565, 105514567, 103155269, 103155271, 103286341, 103286343, 103417413, 103417415,
+    103482949, 103482951, 104007237, 104007239, 104072773, 104072775, 105055812, 105055813, 105121349,
+    105252421, 105252423, 105514565, 105514567, 0, 0, 0, 104269385, 104269386, 104400457, 104400458, 104465993,
+    104465994, 104007241, 104007242, 104072777, 104072778, 103614025, 103614026, 103548489, 103548490,
+    103679561, 103679562, 104138313, 104138314, 104203849, 104203850, 104072748, 104072749, 104072750,
+    104072773, 104072753, 104007217, 104138289, 104203825, 104269385, 104269386, 104400457, 104400458,
+    104465993, 104465994, 104007241, 104007242, 104072777, 104072778, 103614025, 103614026, 103548489,
+    103548490, 103679561, 103679562, 104138313, 104138314, 104203849, 104203850, 104072748, 104072749,
+    104072750, 104072773, 104072753, 104007217, 104138289, 104203825, 104072748, 104072749, 104072750,
+    104072773, 104007239, 104072775, 104269381, 104007212, 104007213, 104007214, 104072748, 104072749,
+    104072750, 104269381, 104334917, 103220811, 103220811, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+priv const FORMS_FE: [u32; 141] = [
+    0, 104859211, 0, 0, 0, 0, 0, 104859214, 0, 104859215, 0, 104859216, 0, 104859217, 0, 104859218, 102825984,
+    102891520, 102891520, 102957056, 102957056, 103022592, 103022592, 103088128, 103088128, 103153664,
+    103153664, 103153664, 103153664, 103219200, 103219200, 103284736, 103284736, 103284736, 103284736,
+    103350272, 103350272, 103415808, 103415808, 103415808, 103415808, 103481344, 103481344, 103481344,
+    103481344, 103546880, 103546880, 103546880, 103546880, 103612416, 103612416, 103612416, 103612416,
+    103677952, 103677952, 103677952, 103677952, 103743488, 103743488, 103809024, 103809024, 103874560,
+    103874560, 103940096, 103940096, 104005632, 104005632, 104005632, 104005632, 104071168, 104071168,
+    104071168, 104071168, 104136704, 104136704, 104136704, 104136704, 104202240, 104202240, 104202240,
+    104202240, 104267776, 104267776, 104267776, 104267776, 104333312, 104333312, 104333312, 104333312,
+    104398848, 104398848, 104398848, 104398848, 104464384, 104464384, 104464384, 104464384, 104923136,
+    104923136, 104923136, 104923136, 104988672, 104988672, 104988672, 104988672, 105054208, 105054208,
+    105054208, 105054208, 105119744, 105119744, 105119744, 105119744, 105185280, 105185280, 105185280,
+    105185280, 105250816, 105250816, 105250816, 105250816, 105316352, 105316352, 105316352, 105316352,
+    105381888, 105381888, 105447424, 105447424, 105512960, 105512960, 105512960, 105512960, 105121314,
+    105121314, 105121315, 105121315, 105121317, 105121317, 105121319, 105121319,
+]
+
+/// The letters that a ligature or a positional letter form stands for, or "" when `c` is neither. So
+/// a search for `office` or for an Arabic word finds it, whatever the font did to its letters.
+priv fn plain_letters(c: u32) -> str {
+    if c < 0xfb00 || c > 0xfefc { return "" }
+    if c < 0xfb07 { return ["ff", "fi", "fl", "ffi", "ffl", "st", "st"][(c - 0xfb00).to_u64()].clone() }
+    let v: u32 = if c >= 0xfb1d && c < 0xfe00 { FORMS_FB[(c - 0xfb1d).to_u64()] }
+        else if c >= 0xfe70 { FORMS_FE[(c - 0xfe70).to_u64()] } else { 0 }
+    if v == 0 { return "" }
+    let out = ""
+    out.push_scalar(v >> 16)
+    if (v & 0xffff) != 0 { out.push_scalar(v & 0xffff) }
+    out
+}

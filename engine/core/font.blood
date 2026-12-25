@@ -26,7 +26,17 @@ pub fn CodeMap.put(mut m: CodeMap, code: u32, value: u32) {
     if c > 0xffff || m.work > MAX_RANGE_WORK { return }
     m.work += 1
     while m.table.len() <= c { m.table.push(0) }
-    m.table[c] = value
+    m.table[c] = m.letters(value)
+}
+
+/// The value to store for a character: itself, or its letters when it is a ligature.
+priv fn CodeMap.letters(mut m: CodeMap, value: u32) -> u32 {
+    if value < 0xfb00 || value > 0xfefc { return value }
+    let s = plain_letters(value)
+    if s == "" { return value }
+    if s.char_count() == 1 { for c in s.chars() { let v: u32 = c; return v } }
+    m.pool.push(s)
+    POOL + (m.pool.len() - 1).to_u32()
 }
 
 /// Maps a code to text given as UTF-16BE, the way CMaps store it.
@@ -63,7 +73,13 @@ priv fn CodeMap.put_text(mut m: CodeMap, code: u32, utf16: [u8], add: u32) {
         s = head
     }
     if s.len() > 512 { return }
-    m.pool.push(s)
+    let plain = ""
+    for c in s.chars() {
+        let v: u32 = c
+        let letters = plain_letters(v)
+        if letters == "" { plain.push_scalar(v) } else { plain.push(letters) }
+    }
+    m.pool.push(plain)
     m.put(code, POOL + (m.pool.len() - 1).to_u32())
 }
 
@@ -178,7 +194,13 @@ pub fn glyph_char(name: str) -> u32 {
         match std.bytes.cmp(g, base) {
             .Less => lo = mid + 1
             .Greater => hi = mid
-            .Equal => return GLYPHS[mid].1
+            .Equal => {
+                let v = GLYPHS[mid].1
+                // Old style figures and small capitals, which Adobe put into the private use area.
+                if v >= 0xf730 && v <= 0xf739 { return v - 0xf730 + 48 }
+                if v >= 0xf761 && v <= 0xf77a { return v - 0xf761 + 97 }
+                return v
+            }
         }
     }
     if base.len() >= 7 && std.bytes.starts_with(base, b"uni") { return hex_scalar(base[3..7]) }
@@ -208,8 +230,42 @@ priv fn put_glyph(mut m: CodeMap, code: u32, name: str) {
         }
         if s != "" { m.pool.push(s); m.put(code, POOL + (m.pool.len() - 1).to_u32()); return }
     }
-    // A name we cannot read hides whatever the base encoding had there.
+    // `/-` and `/#28` stand for themselves.
+    let raw = unescape_name(name)
+    if raw.len() == 1 && raw[0] > 32 && raw[0] < 127 { m.put(code, raw[0].to_u32()); return }
+    // Any other name we cannot read hides whatever the base encoding had there.
     m.put(code, 0)
+}
+
+/// Names such as `a65`, `C41` or `G4B`: one or two letters and the number of a character, decimal or
+/// hexadecimal. TeX names the glyphs of its bitmap fonts this way. They count only when every such
+/// name in the font fits the pattern, because other fonts simply number their glyphs.
+priv fn numbered_names(names: Vec<(u32, str)>, mut m: CodeMap) {
+    for hex in [false, true] {
+        let found: Vec<(u32, u32)> = []
+        let low: u64 = 0
+        for e in names {
+            let b: [u8] = e.1
+            let from: u64 = 0
+            while from < b.len() && from < 2 && !is_digit(b[from]) && !(hex && from == 1 && b.len() == 3) { from += 1 }
+            if from == 0 || from == b.len() || b.len() - from > 3 { return }
+            let v: u32 = 0
+            let ok = true
+            for x in b[from..] {
+                let h = hex_value(x).to_u32()
+                if h > (if hex { 15 } else { 9 }) { ok = false; break }
+                v = v * (if hex { 16 } else { 10 }) + h
+            }
+            if !ok || v > 255 { found.clear(); break }
+            if e.0 < 9 && v < 9 { low += 1 }
+            found.push((e.0, v))
+        }
+        if found.is_empty() { continue }
+        // Codes from zero on: the glyphs are only numbered, in some order of their own.
+        if low > 4 { return }
+        for e in found { if e.1 > 32 && e.1 < 127 || e.1 > 160 { m.put(e.0, e.1) } }
+        return
+    }
 }
 
 /// The base font name without a subset prefix such as `ABCDEF+`.
@@ -273,13 +329,27 @@ priv fn Doc.read_metrics(d: Doc, desc: Dict, mut f: Font) {
     f.missing = std.num.clamp(as_num(d.get(desc, "MissingWidth")) ?? 0.0, 0.0, 5000.0) / 1000.0
 }
 
+/// Whether `/ToUnicode` leaves out codes that the font has.
+priv fn Doc.lacks_text(d: Doc, x: Dict, f: Font) -> bool {
+    if f.text.table.is_empty() { return true }
+    let first = std.num.clamp(d.get_int(x, "FirstChar") ?? 0, 0, 255).to_u32()
+    let last = std.num.clamp(d.get_int(x, "LastChar") ?? 255, 0, 255).to_u32()
+    for c in first..(std.num.max(last, first) + 1) { if f.text.get(c) == 0 { return true } }
+    false
+}
+
 priv fn Doc.read_simple_font(d: Doc, x: Dict, kind: str, mut f: Font) fails { Error } {
     let symbolic = false
     let file: Vec<u8> = []
     if d.get_dict(x, "FontDescriptor") is .Some(desc) {
         d.read_metrics(desc, mut f)
         symbolic = ((d.get_int(desc, "Flags") ?? 0) & 4) != 0
-        if f.text.table.is_empty() && !x.has("Encoding") && d.get(desc, "FontFile") is .Stream(s) { file = d.soft_decode(s)? }
+        // Without a base encoding of its own, the one in the font counts.
+        let own = if d.get_dict(x, "Encoding") is .Some(e) { !e.has("BaseEncoding") } else { !x.has("Encoding") }
+        if own && d.lacks_text(x, f) {
+            if d.get(desc, "FontFile") is .Stream(s) { file = d.soft_decode(s)? }
+            else if d.get(desc, "FontFile3") is .Stream(s) { file = d.soft_decode(s)? }
+        }
     }
     let core = core_font(f.name)
     d.simple_encoding(x, core, file, mut f)
@@ -317,20 +387,27 @@ priv fn Doc.simple_encoding(d: Doc, x: Dict, core: Option<u64>, file: [u8], mut 
         }
         m.put(c.to_u32(), v.to_u32())
     }
-    if !file.is_empty() { type1_encoding(file, mut m) }
+    if !file.is_empty() { if file[0] == 1 { cff_encoding(file, mut m) } else { type1_encoding(file, mut m) } }
+    // Codes with a glyph name that says nothing by itself.
+    let unread: Vec<(u32, str)> = []
     if enc is .Some(e) && d.get(e, "Differences") is .Array(xs) {
         let code: i64 = 0
         for v in xs {
             match d.resolve(v) {
                 .Int(i) => code = i
                 .Name(n) => {
-                    if code >= 0 && code < 256 { put_glyph(mut m, code.to_u32(), text_of(unescape_name(n))) }
+                    if code >= 0 && code < 256 {
+                        let name = text_of(unescape_name(n))
+                        put_glyph(mut m, code.to_u32(), name)
+                        if m.get(code.to_u32()) == 0 && name != ".notdef" && name != "" { unread.push((code.to_u32(), name)) }
+                    }
                     if code < 256 { code += 1 }
                 }
                 _ => {}
             }
         }
     }
+    numbered_names(unread, mut m)
     for c in 0..256u32 {
         if f.text.get(c) != 0 { continue }
         let v = m.get(c)
@@ -387,6 +464,7 @@ priv fn Doc.read_wide_font(d: Doc, x: Dict, mut f: Font) fails { Error } {
     let .Some(cid) = as_dict(d.resolve(kids[0])) else { return }
     if d.get_dict(cid, "FontDescriptor") is .Some(desc) { d.read_metrics(desc, mut f) }
     f.missing = std.num.clamp(as_num(d.get(cid, "DW")) ?? 1000.0, 0.0, 5000.0) / 1000.0
+    if f.text.table.is_empty() { d.wide_chars(cid, mut f)? }
     let .Array(ws) = d.get(cid, "W") else { return }
     let i: u64 = 0
     let work: u64 = 0
@@ -416,6 +494,27 @@ priv fn Doc.read_wide_font(d: Doc, x: Dict, mut f: Font) fails { Error } {
     }
     for c in 0..std.num.min(f.text.table.len(), f.widths.len()) {
         if f.text.table[c] == 32 && f.cids.is_empty() { f.space = f.widths[c] }
+    }
+}
+
+/// Characters from the embedded font file, for a font without `/ToUnicode`. Its codes are numbers of
+/// glyphs, so taking them for characters would give wrong text.
+priv fn Doc.wide_chars(d: Doc, cid: Dict, mut f: Font) fails { Error } {
+    let desc = d.get_dict(cid, "FontDescriptor") ?? return
+    let chars: Vec<u32> = []
+    if d.get(desc, "FontFile2") is .Stream(s) { chars = truetype_chars(d.soft_decode(s)?) }
+    else if d.get(desc, "FontFile3") is .Stream(s) {
+        let file = d.soft_decode(s)?
+        chars = if file.len() > 4 && file[0] == 'O' { truetype_chars(file) } else { cff_chars(file) }
+    } else { return }
+    f.utf16 = false
+    let map: Vec<u8> = if d.get(cid, "CIDToGIDMap") is .Stream(s) { d.soft_decode(s)? } else { [] }
+    if chars.is_empty() { return }
+    let codes = if !f.cids.is_empty() { f.cids.len() } else if map.is_empty() { chars.len() } else { map.len() / 2 }
+    for c in 0..std.num.min(codes, 65536) {
+        let glyph = if f.cids.is_empty() { c } else if f.cids[c] > 0 { f.cids[c].to_u64() - 1 } else { continue }
+        if !map.is_empty() { glyph = be16(map, glyph * 2) }
+        if glyph < chars.len() && chars[glyph] != 0 { f.text.put(c.to_u32(), chars[glyph]) }
     }
 }
 

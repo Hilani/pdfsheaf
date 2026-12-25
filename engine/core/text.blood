@@ -21,6 +21,8 @@ pub struct Glyph {
     pub size: f32, pub up: f32, pub down: f32, pub space: f32
     /// Extra character spacing after this glyph, which is not a gap.
     pub pad: f32
+    /// It stands for a letter that is written from right to left.
+    pub rtl: bool
 }
 
 pub struct PageText { pub glyphs: Vec<Glyph>, pub pool: Vec<str> }
@@ -49,6 +51,8 @@ priv struct Reader {
     active: Vec<u32>
     /// Open marked content: where it began and its `/ActualText`.
     marks: Vec<(u64, Option<str>)>
+    /// Texts of several characters that are in `out.pool` already, by font and place in the font's pool.
+    known: Map<u64, u32>
 }
 
 /// A stretch of string bytes in a `TJ` array and the shift after it.
@@ -64,7 +68,7 @@ pub fn Doc.page_text(d: Doc, num: u32, mut cache: FontCache) -> PageText fails {
     }
     let gs = State { ctm: Mat.id(), size: 0.0, spacing: 0.0, word: 0.0, stretch: 1.0, leading: 0.0, rise: 0.0, font: 0 }
     let t = Reader {
-        out: PageText { glyphs: [], pool: [] }, gs, stack: [], tm: Mat.id(), line: Mat.id(), ops: 0, bytes: 0, active: [], marks: [],
+        out: PageText { glyphs: [], pool: [] }, gs, stack: [], tm: Mat.id(), line: Mat.id(), ops: 0, bytes: 0, active: [], marks: [], known: Map.new(),
     }
     let page = d.page_dict(num)?
     let src = d.content(num)?
@@ -305,6 +309,7 @@ priv fn Reader.replace_text(mut t: Reader, from: u64, s: str) {
     if from >= n { return }
     t.out.pool.push(s.clone())
     t.out.glyphs[from].ch = if s == "" { 0 } else { POOL + (t.out.pool.len() - 1).to_u32() }
+    t.out.glyphs[from].rtl = starts_rtl(s)
     // One wide glyph stands for the whole replaced run.
     let last = t.out.glyphs[n - 1]
     let same = last.ux == t.out.glyphs[from].ux && last.uy == t.out.glyphs[from].uy
@@ -354,7 +359,7 @@ priv fn Reader.show_with(mut t: Reader, f: Font, s: [u8]) {
     let per = if g.size != 0.0 { len / (if g.size < 0.0 { 0.0 - g.size } else { g.size }) } else { 0.0 }
     let base = Glyph {
         ch: 0, font: g.font - 1, x, y, ex: x, ey: y, ux: ux.to_f32(), uy: uy.to_f32(), size: height.to_f32(),
-        up: (f.ascent * height).to_f32(), down: (f.descent * height).to_f32(), space: (f.space * len).to_f32(), pad: 0.0,
+        up: (f.ascent * height).to_f32(), down: (f.descent * height).to_f32(), space: (f.space * len).to_f32(), pad: 0.0, rtl: false,
     }
     // Distance moved so far, in unscaled text space.
     let moved = 0.0
@@ -373,8 +378,16 @@ priv fn Reader.show_with(mut t: Reader, f: Font, s: [u8]) {
         v.pad = (extra * per).to_f32()
         v.ch = f.char(code)
         if v.ch >= POOL {
-            t.out.pool.push(f.text.pool[(v.ch - POOL).to_u64()].clone())
-            v.ch = POOL + (t.out.pool.len() - 1).to_u32()
+            // Once for each, so that equal glyphs have equal numbers.
+            let key = v.font.to_u64() << 32 | (v.ch - POOL).to_u64()
+            if t.known.lookup(key) is .Some(k) { v.ch = k } else {
+                t.out.pool.push(f.text.pool[(v.ch - POOL).to_u64()].clone())
+                v.ch = POOL + (t.out.pool.len() - 1).to_u32()
+                t.known.insert(key, v.ch)
+            }
+            v.rtl = starts_rtl(t.out.pool[(v.ch - POOL).to_u64()])
+        } else {
+            v.rtl = is_rtl(v.ch)
         }
         t.out.glyphs.push(v)
         moved += w * g.size + extra
