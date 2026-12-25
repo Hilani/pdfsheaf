@@ -52,6 +52,19 @@ describe("pages", () => {
   });
 });
 
+describe("removed pages", () => {
+  it("are gone from the file, even when a bookmark or link still leads to them", async () => {
+    const doc = await PDF.open(marked());
+    expect(includes(doc.save({ compact: false }), "(One)")).toBe(true);
+    doc.remove(0);
+    const bytes = doc.save({ compact: false });
+    expect(includes(bytes, "(One)")).toBe(false);
+    expect(includes(bytes, "(Two)")).toBe(true);
+    const back = await PDF.open(bytes);
+    expect(back.bookmarks().map((b) => [b.title, b.page])).toEqual([["First", null], ["Web", null]]);
+  });
+});
+
 describe("append and merge", () => {
   it("copies chosen pages to a place", async () => {
     const doc = await PDF.open(hello());
@@ -170,6 +183,7 @@ describe("stamp and label", () => {
     doc.stamp(logo, { position: "top-right", margin: 20, onProgress: (n) => steps.push(n) });
     doc.stamp(logo, { pages: 0, sourcePage: 1, position: { x: 30, y: 40 }, scale: 0.5, opacity: 0.4, under: true });
     expect(steps).toEqual([1, 2, 3]);
+    expect(includes(doc.save({ compact: false }), "/ca 0.4")).toBe(true);
     const out = await saved(doc);
     expect(out.pages.map(words)).toEqual(["Other Hello world Logo", "Second page Logo", "Third page Logo"]);
     const [other, , , top] = out.page(0).words();
@@ -184,6 +198,12 @@ describe("stamp and label", () => {
     doc.stamp(source, { scale: "fit" });
     const view = doc.page(0).toView(doc.page(0).words()[1]?.rect as Rect);
     expect(view.height).toBeGreaterThan(view.width); // Text of a page turned by 90 degrees runs down the page.
+    const turned = await PDF.open(pages(["B"], "", [], "/Rotate 270"));
+    turned.stamp(pages(["Logo"], "", [], "/CropBox[60 690 260 740]"), { position: "top-left", margin: 20 });
+    const logo = turned.page(0).toView(turned.page(0).words()[1]?.rect as Rect);
+    expect(logo.width).toBeGreaterThan(logo.height);
+    expect(logo.left).toBeCloseTo(20 + 12, 0);
+    expect(logo.top + logo.height).toBeLessThan(75);
     doc.stamp(doc, { sourcePage: 0, pages: 1, scale: 0.5 });
     expect(words(doc.page(1))).toBe("B Turned A Turned");
     doc.stamp(pages(["Bytes"]));

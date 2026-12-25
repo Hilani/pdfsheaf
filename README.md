@@ -1,4 +1,141 @@
 # pdfsheaf
 
-Work in progress. The engine is [bpypdf](https://github.com/qnoox/bpypdf) by qnoox (BSD-3-Clause), written in
-[Blood](https://github.com/anomalyco/blood). The full README follows.
+**Read, search, merge, split, stamp, fill, encrypt and clean PDFs in Node.js, browsers and Cloudflare Workers.**
+One small package: <!-- size -->440 KB<!-- /size --> with gzip, no server, no native add-on, no dependencies.
+
+The PDF engine is [bpypdf](https://github.com/qnoox/bpypdf) by qnoox (BSD-3-Clause), written in
+[Blood](https://github.com/anomalyco/blood) and compiled to WebAssembly. pdfsheaf is an independent project on top of it. It adds the
+JavaScript API, hard limits for files you do not trust, and [changes to the engine](engine/CHANGES.md).
+
+```sh
+npm install pdfsheaf
+```
+
+```js
+import { readFile, writeFile } from "node:fs/promises";
+import { PDF } from "pdfsheaf";
+
+const doc = await PDF.open(await readFile("contract.pdf"));
+
+console.log(doc.pageCount, doc.metadata().title);
+console.log(doc.search("payment terms")); // [{ page: 3, text: "Payment terms", rects: [{ x0, y0, x1, y1 }] }]
+
+doc.append(await readFile("annex.pdf"), { pages: [0, 1] });
+doc.label((page, i) => `${i + 1} / ${doc.pageCount}`, { position: "bottom-right" });
+await writeFile("out.pdf", doc.save());
+```
+
+The same in a Cloudflare Worker, with nothing to configure:
+
+```js
+import { PDF } from "pdfsheaf";
+
+export default {
+  async fetch(request) {
+    const doc = await PDF.open(request.body);
+    return Response.json({ pages: doc.pageCount, text: doc.text() });
+  },
+};
+```
+
+Or from the command line, without writing code:
+
+```sh
+npx pdfsheaf merge a.pdf "b.pdf[1-3,last]" -o all.pdf
+npx pdfsheaf text report.pdf --layout
+npx pdfsheaf audit unknown.pdf
+```
+
+## What it does
+
+| | |
+|---|---|
+| **Read** | text, words with their boxes, search with positions, metadata, bookmarks, page labels, form fields, attachments, images |
+| **Pages** | merge, split, extract, reorder, rotate, crop, add empty pages |
+| **Draw** | stamps from another PDF, page numbers and watermarks, highlights |
+| **Forms** | read, fill and flatten |
+| **Protect** | encrypt with AES-256, open RC4 and AES files, list and remove scripts and other active content |
+
+It repairs damaged files, reads text from right to left in reading order, and keeps links, forms, bookmarks and hidden layers when you
+merge.
+
+**What it does not do:** draw pages as pictures, sign, or recognise text in scans (OCR). It is no tool for making documents from nothing
+either: for that, [pdf-lib](https://github.com/Hopding/pdf-lib) and its [fork](https://github.com/cantoo-scribe/pdf-lib) are a better choice.
+
+- [API](docs/api.md)
+- [Limits, and files you do not trust](docs/limits.md)
+- [Coming from pdf-lib](docs/coming-from-pdf-lib.md)
+- [Examples](examples)
+- [How it works inside](docs/design.md)
+
+## Status
+
+This is version 0.1 and new. What stands behind it so far:
+
+- The API tests run in Node.js, Chromium, Firefox, WebKit and Cloudflare's own runtime.
+- Text is compared with PDFium on more than 3,000 real PDFs. Changed files are checked with qpdf, pypdf and PDFium, page by page.
+- A fuzzer damages PDFs and runs everything on them. [docs/testing.md](docs/testing.md) has the numbers, and the commands to repeat them.
+
+And what you should know before you depend on it:
+
+- **Blood is young.** The language is a pre-alpha, and its ownership checker still accepts some unsafe programs. You need no Blood to use
+  pdfsheaf: the WebAssembly file is part of the package. CI builds it again from the source and compares every byte.
+- **It lowers risk, but it is not a sandbox.** The WebAssembly file imports nothing, so it cannot reach files or the network, and memory and
+  work have hard limits. That is no promise that no bug is left.
+- **Nobody independent has audited the encryption code.**
+
+## Safe with unknown files
+
+PDFs from users are hostile until proven otherwise. Each document has a WebAssembly instance of its own, and nothing in the file can lift
+its limits:
+
+```js
+import { LimitError, PDF } from "pdfsheaf";
+
+try {
+  const doc = await PDF.open(upload, { limits: { memory: 64 * 1024 * 1024, work: 2000 } });
+  const risky = doc.audit().filter((f) => f.severity === "high"); // Scripts, programs to start, attached files
+  doc.clean();
+  store(doc.save());
+} catch (error) {
+  if (error instanceof LimitError) reject("This file is too heavy.");
+  else throw error;
+}
+```
+
+`limits.work` counts instructions, not seconds. The same file gives the same answer on a slow phone and on a fast server, and no input can
+make a call run forever. [More about limits](docs/limits.md).
+
+## Compared with others
+
+<!-- bench -->
+<!-- /bench -->
+
+Repeat it with [bench/bench.mjs](bench/bench.mjs). Speed is not everything, so here is what each one is good at:
+
+| | Best for | Licence |
+|---|---|---|
+| **pdfsheaf** | reading and editing together in one small file, also on Workers, and files you do not trust | BSD-3-Clause |
+| [pdf-lib](https://github.com/Hopding/pdf-lib) | making PDFs from nothing: text, images, vector paths, custom fonts, new form fields. Last release in November 2021 | MIT |
+| [@cantoo/pdf-lib](https://github.com/cantoo-scribe/pdf-lib) | the same, maintained. Also AES encryption, SVG, PDF/A and Factur-X, incremental saves, text and images of a page | MIT |
+| [unpdf](https://github.com/unjs/unpdf) | reading only, with PDF.js: text, links, forms, images, and pages as pictures where a canvas exists. Runs on Workers | MIT |
+| [mupdf](https://www.npmjs.com/package/mupdf) | nearly everything, drawing pages and redaction included | AGPL-3.0, or a commercial licence |
+| [@embedpdf/pdfium](https://github.com/embedpdf/embed-pdf-viewer) | the engine of Chrome with its C functions: drawing pages, text, search, forms, editing | MIT |
+
+If one of them fits you better, use it. If a line here is wrong or out of date, please open an issue.
+
+## Runs on
+
+| | |
+|---|---|
+| Node.js | 20 and later, with `import` and `require` |
+| Browsers | with Vite, webpack, esbuild and others, or straight from a CDN |
+| Cloudflare Workers | no flags and no setup |
+| Deno, Bun | yes |
+
+TypeScript types are part of the package.
+
+## Licence
+
+[BSD-3-Clause](LICENSE), like the engine. [THIRD_PARTY.md](THIRD_PARTY.md) lists what else is inside. Report security problems as
+[SECURITY.md](SECURITY.md) says, and see [CONTRIBUTING.md](CONTRIBUTING.md) if you want to help.

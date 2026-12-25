@@ -1,0 +1,58 @@
+# Changes to bpypdf
+
+This folder holds the engine of [bpypdf](https://github.com/qnoox/bpypdf) 0.1, from commit
+`c2454dcd311240d94b503257cc811b6933c244f8d78a7844c7701587d8a2279b`: `core/`, `cabi/`, the workspace files and the licences. The first commit of
+this repository has them unchanged, so `git log -p -- engine` shows every difference. bpypdf is by qnoox and under the BSD-3-Clause licence. Faults
+in what we changed are ours, not theirs.
+
+Most of the changes are of use to bpypdf too, and may go there.
+
+## Limits
+
+- The caller gives the largest size of a decoded stream and the largest number of objects (`Doc.open_within`).
+- Loops that took n × n steps on hostile files now take about n: dictionaries with many keys, attachments, pages that are copied one by one, form
+  fields with clashing names, object streams with wrong indexes, resources of flattened pages, values that are inherited.
+- Trailers that overlap count against the parse budget, and the budget of a small file is smaller.
+- Character tables of TrueType fonts with overlapping groups stop after as many characters as there are.
+
+## Damaged files
+
+- References to objects that do not exist become null when a file is opened. Before, the next new object could get the missing number, and an old
+  reference would lead to it.
+- A page tree with faults, such as a wrong `/Count`, a missing `/Parent` or an entry that leads nowhere, is written anew when the file is saved.
+- Saving works when `/Pages` leads nowhere, to a page or to something else.
+- A catalog that is a reference to another object is replaced by a real one.
+- Page boxes that reach further than ten million points are ignored.
+- Objects that only claim to be a page are not taken for a removed page.
+
+## Text
+
+- New `core/glyphs.blood`. It reads the encoding inside CFF fonts, reads the `cmap` table of TrueType fonts backwards, and turns Latin ligatures
+  and the presentation forms of Arabic and Hebrew into letters.
+- A font's own encoding counts when `/Encoding` names no base, and when `/ToUnicode` has gaps.
+- Glyph names such as `a65`, `x41` and `G4B` give characters, unless the font only numbers its glyphs. So do names of one character, small capitals and
+  old-style figures.
+- An embedded font that does not say what its glyphs mean gives no text. Before, it gave wrong text.
+- Lines from right to left come out in reading order, with numbers and brackets the right way round, and can be found with a search.
+- Words say in which direction they run.
+
+## Pages and forms
+
+- Copied and stamped pages keep their optional content (layers), so hidden layers stay hidden.
+- Flattening a form first draws the text fields, choice fields and check boxes that have no appearance.
+- Stamps can be transparent.
+- New `core/label.blood`: a line of text on a page in a standard font, and highlights.
+
+## Encryption
+
+- Streams with a crypt filter of their own are decrypted with it.
+- Encrypting takes effect for one save only.
+
+## Interface
+
+`cabi/abi.blood` was rewritten for WebAssembly: files go in and results come out in pieces, `bpdf_save` encrypts, limits are arguments, and exports that
+pdfsheaf does not use are gone. It has no capability any more (`Scheduler` was for threads, which do not exist here).
+
+## After the build
+
+[tools/harden-wasm.mjs](../tools/harden-wasm.mjs) puts the limits for work and memory into the compiled file, and makes the memory grow in larger steps.

@@ -77,6 +77,18 @@ describe("encryption", () => {
   });
 });
 
+/** The smallest work budget that is enough for something. */
+async function leastWork(bytes: Uint8Array, use: (doc: PDF) => void): Promise<number> {
+  for (let work = 1; ; work++) {
+    try {
+      use(await PDF.open(bytes, { limits: { work } }));
+      return work;
+    } catch (e) {
+      expect(e).toMatchObject({ limit: "work" });
+    }
+  }
+}
+
 describe("limits", () => {
   it("stop a decompression bomb in a content stream, and the document lives on", async () => {
     const bomb = await deflate(new Uint8Array(40 << 20).fill(32));
@@ -123,16 +135,7 @@ describe("limits", () => {
   it("give every call a work budget of its own, and one call only one", async () => {
     const bytes = pages(["a", "b", "c"].map((c) => `${c} `.repeat(60_000)));
     const start = async (work: number): Promise<PDF> => PDF.open(bytes, { limits: { work } });
-    /** The smallest budget that is enough for one page. */
-    let enough = 1;
-    for (;; enough++) {
-      try {
-        (await start(enough)).text({ pages: 0 });
-        break;
-      } catch (e) {
-        expect(e).toMatchObject({ limit: "work" });
-      }
-    }
+    const enough = await leastWork(bytes, (doc) => doc.text({ pages: 0 }));
     const doc = await start(enough);
     for (let i = 0; i < 5; i++) expect(doc.text({ pages: 0 })).toHaveLength(119_999);
     expect(() => doc.text()).toThrow(expect.objectContaining({ limit: "work" }));
@@ -143,6 +146,12 @@ describe("limits", () => {
     let seen = 0;
     third.text({ pages: 0, onProgress: () => void (seen = third.text({ pages: 1 }).length + third.text({ pages: 2 }).length) });
     expect(seen).toBe(239_998);
+    // Filling in many fields is many calls of the engine, but one for the budget.
+    const fields = Array.from({ length: 4000 }, (_, i) => `<</FT/Tx/T(f${i})/Rect[0 0 9 9]>>`);
+    const many = pages(["x"], `/AcroForm<</Fields[${fields.map((_, i) => `${6 + i} 0 R`).join(" ")}]>>`, fields);
+    const forOne = await leastWork(many, (doc) => doc.fill({ f1: "a" }));
+    const full = await PDF.open(many, { limits: { work: forOne } });
+    expect(() => full.fill(Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`f${i}`, "a"])))).toThrow(expect.objectContaining({ limit: "work" }));
   });
 
   it("count objects", async () => {
@@ -173,6 +182,21 @@ describe("damaged files", () => {
       const back = await again(doc);
       expect(back.pageCount, tree).toBe(1);
       expect(back.text(), tree).toBe("here");
+    }
+  });
+
+  it("leave with a sound page tree", async () => {
+    const page = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]>>";
+    for (const [node, first] of [
+      ["<</Type/Pages/Kids[3 0 R 4 0 R]/Count 7>>", page], ["<</Type/Pages/Kids[3 0 R 9 0 R 3 0 R 4 0 R]/Count 2>>", page],
+      ["<</Kids[3 0 R 4 0 R]/Count 2>>", page], ["<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>", "<</MediaBox[0 0 9 9]>>"],
+    ] as const) {
+      const doc = await PDF.open(pdf(["<</Type/Catalog/Pages 2 0 R>>", node, first, page]));
+      expect(doc.pageCount, node).toBe(2);
+      const text = new TextDecoder("latin1").decode(doc.save({ compact: false }));
+      expect(text, node).toMatch(/\/Type \/Pages\/Kids \[\d 0 R \d 0 R\]\/Count 2/);
+      expect(text.match(/\/Type \/Page\b/g), node).toHaveLength(2);
+      expect(text.match(/\/Parent (\d) 0 R/g), node).toHaveLength(2);
     }
   });
 

@@ -1,6 +1,6 @@
 import { InvalidPdfError, LimitError, PDF, ArgumentError, pageRange, safeName, type PdfInput, type Rect } from "pdfsheaf";
 import { describe, expect, it } from "vitest";
-import { form, hello, hostile, images, marked, pages, pdf, stream } from "../samples.js";
+import { form, hello, hostile, images, marked, pages, pdf, stream, words } from "../samples.js";
 
 describe("open", () => {
   it("takes every kind of input", async () => {
@@ -143,6 +143,71 @@ describe("text", () => {
   });
 });
 
+describe("streams", () => {
+  const line = Array.from({ length: 900 }, (_, i) => `(w${(i * 7919) % 10_007}) Tj 0 -9 Td`).join(" ");
+  const content = `BT /F1 8 Tf 20 780 Td ${line} ET`;
+  const want = Array.from({ length: 900 }, (_, i) => `w${(i * 7919) % 10_007}`).join(" ");
+
+  /** The variable-width codes of TIFF and PDF, which grow one code early unless told otherwise. */
+  const lzw = (text: string, early: 0 | 1): string => {
+    let table = new Map<string, number>();
+    let next = 258;
+    let width = 9;
+    let bits = "";
+    const put = (code: number): void => void (bits += code.toString(2).padStart(width, "0"));
+    put(256);
+    let run = "";
+    for (const c of text) {
+      if (run === "" || table.has(run + c)) {
+        run += c;
+        continue;
+      }
+      put(run.length === 1 ? run.charCodeAt(0) : (table.get(run) as number));
+      table.set(run + c, next++);
+      if (next + early > 1 << width && width < 12) width++;
+      if (next === 4094) {
+        put(256);
+        table = new Map();
+        next = 258;
+        width = 9;
+      }
+      run = c;
+    }
+    put(run.length === 1 ? run.charCodeAt(0) : (table.get(run) as number));
+    if (next + 1 + early > 1 << width && width < 12) width++;
+    put(257);
+    return (bits.match(/.{1,8}/g) ?? []).map((b) => String.fromCharCode(Number.parseInt(b.padEnd(8, "0"), 2))).join("");
+  };
+  const ascii85 = (text: string): string => {
+    let out = "";
+    for (let i = 0; i < text.length; i += 4) {
+      const part = text.slice(i, i + 4);
+      let n = 0;
+      for (let k = 0; k < 4; k++) n = n * 256 + (part.charCodeAt(k) || 0);
+      let five = "";
+      for (let k = 0; k < 5; k++, n = Math.floor(n / 85)) five = String.fromCharCode(33 + (n % 85)) + five;
+      out += part.length === 4 && five === "!!!!!" ? "z" : five.slice(0, part.length + 1);
+    }
+    return `${out}~>`;
+  };
+  const hex = (text: string): string => `${Array.from(text, (c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join("")}>`;
+  const runs = (text: string): string => `${(text.match(/[^]{1,100}/g) ?? []).map((part) => String.fromCharCode(part.length - 1) + part).join("")}\x80`;
+
+  it("come out of every packing for text", async () => {
+    for (const [name, data, dict] of [
+      ["LZW", lzw(content, 1), "/Filter/LZWDecode"], ["late LZW", lzw(content, 0), "/Filter/LZWDecode/DecodeParms<</EarlyChange 0>>"],
+      ["ASCII85", ascii85(content), "/Filter/ASCII85Decode"], ["ASCII85 and one more", ascii85(`${content} `), "/Filter/A85"], ["hex", hex(content), "/Filter[/ASCIIHexDecode]"],
+      ["run length", runs(content), "/Filter/RunLengthDecode"], ["two", hex(lzw(content, 1)), "/Filter[/ASCIIHexDecode/LZWDecode]/DecodeParms[null null]"],
+    ] as const) {
+      const bytes = pdf([
+        "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 612 792]>>",
+        "<</Type/Page/Parent 2 0 R/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>", stream(data, dict), "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+      ]);
+      expect(words((await PDF.open(bytes)).page(0)), name).toBe(want);
+    }
+  });
+});
+
 describe("search", () => {
   it("ignores case unless told otherwise", async () => {
     const doc = await PDF.open(hello());
@@ -183,6 +248,19 @@ describe("structure", () => {
     doc.append(hello(), { pages: 0 });
     expect(doc.page(3).label).toBe("A-8");
     expect(() => turned.box("x" as never)).toThrow(ArgumentError);
+  });
+
+  it("reads what pages inherit from the levels above them", async () => {
+    const doc = await PDF.open(pdf([
+      "<</Type/Catalog/Pages 2 0 R>>",
+      "<</Type/Pages/Kids[3 0 R 6 0 R]/Count 3/MediaBox[0 0 300 200]/Rotate 90/Resources<</Font<</F1 7 0 R>>>>>>",
+      "<</Type/Pages/Parent 2 0 R/Kids[4 0 R 5 0 R]/Count 2/CropBox[10 10 110 60]>>",
+      "<</Type/Page/Parent 3 0 R/Contents 8 0 R>>", "<</Type/Page/Parent 3 0 R/MediaBox[0 0 50 40]/CropBox[0 0 50 40]/Rotate 0>>",
+      "<</Type/Page/Parent 2 0 R/Contents 8 0 R>>", "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>", stream("BT /F1 9 Tf 20 20 Td (up) Tj ET"),
+    ]));
+    for (const it of [doc, doc.extract([0, 1, 2])]) {
+      expect(it.pages.map((p) => [p.width, p.height, p.rotation, p.text()])).toEqual([[50, 100, 90, "up"], [50, 40, 0, ""], [200, 300, 90, "up"]]);
+    }
   });
 
   it("turns places on the page into places on the screen", async () => {

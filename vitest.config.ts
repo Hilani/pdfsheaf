@@ -12,6 +12,7 @@ export default defineConfig({
       { resolve: dist("node"), test: { name: "node", include: ["test/api/*.test.ts", "test/node/*.test.ts"], testTimeout: 60_000 } },
       {
         resolve: dist("browser"),
+        oxc: { target: "es2022" }, // Safari does not know `using` yet.
         test: {
           name: "browser",
           include: ["test/api/*.test.ts"],

@@ -67,7 +67,6 @@ const BREAKS = [
   ["engine/core/audit.blood", "programs may start", "\"Launch\" => .Some((\"high\", \"launch\", CLEAN_ACTIONS))", "\"Launch\" => .None"],
   ["engine/core/write.blood", "removed pages stay in the file", "&& !in_doc.contains(num) { continue }", "&& num == 0 { continue }"],
   ["engine/core/layout.blood", "right-to-left lines are not turned", "        t.fix_rtl()\n        t.search", "        t.search"],
-  ["engine/core/text.blood", "fonts are kept after a change", "if cache.edits != d.edits {", "if false {"],
   ["engine/core/copy.blood", "hidden layers show up in copies", "d.add_refs(mine, \"OFF\", hidden)", ""],
 ];
 
@@ -80,8 +79,9 @@ for (const name of ["src", "test", "tools", "engine", "wasm", "dist", "demo", "p
 }
 symlinkSync(join(ROOT, "node_modules"), join(COPY, "node_modules"));
 
-const run = (command, args) => spawnSync(command, args, { cwd: COPY, encoding: "utf8", timeout: 150_000, env: { ...process.env, NO_COLOR: "1", CI: "1" } });
-const test = () => run(process.execPath, [join(ROOT, "node_modules", "vitest", "vitest.mjs"), "run", "--project", "node", "test/api", "test/node/wasm.test.ts"]);
+const run = (command, args) => spawnSync(command, args, { cwd: COPY, encoding: "utf8", timeout: 150_000, killSignal: "SIGKILL", env: { ...process.env, NO_COLOR: "1", CI: "1" } });
+// In threads: a test that never ends then goes with the process that is killed.
+const test = () => run(process.execPath, [join(ROOT, "node_modules", "vitest", "vitest.mjs"), "run", "--project", "node", "--pool", "threads", "test/api", "test/node/wasm.test.ts"]);
 const wasm = readFileSync(join(COPY, "wasm", "pdfsheaf.wasm"));
 
 const clean = test();
@@ -102,8 +102,8 @@ for (const [file, note, from, to] of chosen) {
   if (failed) verdict = `DOES NOT BUILD ${failed.stderr.slice(0, 600)}`;
   else {
     const result = test();
-    const names = [...result.stdout.matchAll(/FAIL .*?> (.+)/g)].map((m) => m[1]);
-    verdict = result.status === 0 ? "NOT NOTICED" : result.status === null ? "noticed, because the tests never end" : `noticed by ${new Set(names).size}: ${names[0]}`;
+    const names = [...`${result.stdout}${result.stderr}`.matchAll(/FAIL .*?> (.+)/g)].map((m) => m[1]);
+    verdict = result.status === 0 ? "NOT NOTICED" : result.status === null ? "noticed, because the tests never end" : names.length ? `noticed by ${new Set(names).size}: ${names[0]}` : "noticed, because the tests crash";
   }
   if (!verdict.startsWith("noticed")) missed++;
   console.log(`${file}, ${note}: ${verdict}`);

@@ -30,14 +30,16 @@
     "./pdfsheaf.wasm": "./dist/pdfsheaf.wasm",
     "./package.json": "./package.json"
   },
-  "files": ["dist", "README.md", "CHANGELOG.md", "SECURITY.md", "LICENSE", "THIRD_PARTY.md", "licenses"],
+  "files": ["dist", "README.md", "CHANGELOG.md", "SECURITY.md", "LICENSE", "THIRD_PARTY.md", "engine/LICENSE", "engine/THIRD_PARTY.md", "engine/licenses"],
   "publishConfig": { "access": "public", "provenance": true },
   "scripts": {
     "build": "node tools/build.mjs",
     "build:wasm": "node tools/build-wasm.mjs",
     "check": "tsc -p . && tsc -p test",
     "test": "vitest run",
-    "lint:package": "publint --strict && attw --pack . --exclude-entrypoints ./pdfsheaf.wasm"
+    "test:package": "node tools/test-package.mjs",
+    "test:break": "node tools/break.mjs",
+    "lint:package": "publint --strict && attw --pack . --entrypoints . ./package.json && attw --pack . --entrypoints ./workerd ./browser --profile esm-only"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.6",

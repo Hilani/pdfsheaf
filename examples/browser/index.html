@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <title>Find and mark words in a PDF</title>
+  </head>
+  <body>
+    <h1>Find and mark words in a PDF</h1>
+    <p>The file stays in this browser.</p>
+    <p><label>PDF <input id="file" type="file" accept="application/pdf"></label></p>
+    <p><label>Words <input id="query"></label> <button id="go">Mark them</button></p>
+    <p id="status" role="status"></p>
+    <ul id="hits"></ul>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
