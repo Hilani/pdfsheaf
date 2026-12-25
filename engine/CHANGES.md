@@ -23,7 +23,9 @@ Most of the changes are of use to bpypdf too, and may go there.
 - Saving works when `/Pages` leads nowhere, to a page or to something else.
 - A catalog that is a reference to another object is replaced by a real one.
 - Page boxes that reach further than ten million points are ignored.
-- Objects that only claim to be a page are not taken for a removed page.
+- A page that is listed twice is there twice.
+- The engine remembers which pages were removed. Before, it left out every page object that was not in the page tree.
+- A file can be without pages. Then other page objects in it are not taken for its pages.
 
 ## Text
 
@@ -38,10 +40,23 @@ Most of the changes are of use to bpypdf too, and may go there.
 
 ## Pages and forms
 
+- New `core/leave.blood`: when a page is removed, its annotations, the places of form fields on it, and its part of the structure tree go too.
+- Copied pages bring only the parts of form fields that are on them. Pages that are copied again get fields of their own.
+- Page labels move with their pages, and come along when pages are copied.
 - Copied and stamped pages keep their optional content (layers), so hidden layers stay hidden.
-- Flattening a form first draws the text fields, choice fields and check boxes that have no appearance.
+- Page boxes end where the media box ends.
+- Flattening a form first draws the text fields, choice fields and check boxes that have no appearance, and all text fields when the form asks viewers to
+  do so. It leaves out annotations that are not for the screen, and keeps their layers.
+- Many fields are filled in with one call. Text that the fonts of a form cannot draw is left to the viewer, not drawn as question marks.
+- `strip` reaches patterns and soft masks, and keeps the marks of layers.
 - Stamps can be transparent.
 - New `core/label.blood`: a line of text on a page in a standard font, and highlights.
+
+## Active content
+
+- Fonts, drawings and glyphs that happen to be called `JS`, `AA`, `EF` or `OnInstantiate` are no longer taken for scripts and files.
+- Actions that claim to be a structure element are found, and so are files that are only listed as related files.
+- Cleaning writes a new page tree, so nothing can hide in it, and no page is lost when something did.
 
 ## Encryption
 

@@ -65,7 +65,7 @@ const BREAKS = [
   ["engine/core/audit.blood", "scripts in the name tree stay", "(\"JavaScript\", \"javascript\", CLEAN_SCRIPTS), (\"EmbeddedFiles\"", "(\"EmbeddedFiles\""],
   ["engine/core/audit.blood", "actions that run on events stay", "if key == \"AA\" && (what & (CLEAN_SCRIPTS | CLEAN_ACTIONS)) != 0", "if key == \"AA\" && what == 99"],
   ["engine/core/audit.blood", "programs may start", "\"Launch\" => .Some((\"high\", \"launch\", CLEAN_ACTIONS))", "\"Launch\" => .None"],
-  ["engine/core/write.blood", "removed pages stay in the file", "&& !in_doc.contains(num) { continue }", "&& num == 0 { continue }"],
+  ["engine/core/write.blood", "removed pages stay in the file", "if d.gone.contains(num) { continue }", "if num == 0 { continue }"],
   ["engine/core/layout.blood", "right-to-left lines are not turned", "        t.fix_rtl()\n        t.search", "        t.search"],
   ["engine/core/copy.blood", "hidden layers show up in copies", "d.add_refs(mine, \"OFF\", hidden)", ""],
 ];

@@ -395,6 +395,7 @@ priv fn Doc.simple_encoding(d: Doc, x: Dict, core: Option<u64>, file: [u8], mut 
         for v in xs {
             match d.resolve(v) {
                 .Int(i) => code = i
+                .Real(r) => code = r.to_i64()
                 .Name(n) => {
                     if code >= 0 && code < 256 {
                         let name = text_of(unescape_name(n))

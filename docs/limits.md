@@ -21,8 +21,10 @@ characters and fonts. They end in a `content` error too.
 ### memory
 
 One document has one WebAssembly instance, and its memory cannot grow past this number. A document needs about 1.4 MB for itself, the size
-of the file, and room for the parsed objects. As a rule of thumb, allow ten times the size of the file. What you get back, such as a string or
-the bytes of a saved file, is normal JavaScript memory and does not count here.
+of the file, and room for the parsed objects. As a rule of thumb, allow ten times the size of the file.
+
+What you get back, such as a string or the bytes of a saved file, is normal JavaScript memory. One call gives you at most a quarter of this limit as
+text, and never more than 256 MiB. Above that, it is a `LimitError` with `limit: "content"`.
 
 A Cloudflare Worker has 128 MB for everything, and may handle several requests at the same time. The default of 80 MiB fits one document. If
 your Worker often gets large files at the same moment, set a lower limit.

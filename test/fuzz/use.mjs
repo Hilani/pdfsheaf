@@ -27,12 +27,17 @@ export async function use(bytes, options = {}) {
     if (!(e instanceof PdfError) || e.code === "engine") throw e;
     return [e instanceof LimitError ? `limit ${e.limit}` : e.code];
   }
-  const fresh = async (f) => {
+  const more = { ...limits, memory: 2 * limits.memory, work: 2 * limits.work };
+  const fresh = async (f, then = () => {}) => {
     const other = await PDF.open(bytes, { limits });
     try {
+      const before = errors.length;
       attempt(() => f(other));
-      const saved = attempt(() => other.save({ compact: errors.length % 2 === 0 }));
-      if (saved) (await PDF.open(saved, { limits: { ...limits, memory: 2 * limits.memory, work: 2 * limits.work } })).close();
+      const saved = attempt(() => other.save({ compact: before % 2 === 0 }));
+      if (!saved) return;
+      const back = await PDF.open(saved, { limits: more });
+      if (errors.length === before) attempt(() => then(back));
+      back.close();
     } finally {
       other.close();
     }
@@ -57,14 +62,17 @@ export async function use(bytes, options = {}) {
   const n = pages.length;
   const saved = attempt(() => doc.save());
   if (saved) {
-    const back = await PDF.open(saved, { limits: { ...limits, memory: 2 * limits.memory, work: 2 * limits.work } });
+    const back = await PDF.open(saved, { limits: more });
     const what = (d) => [d.pageCount, d.text(), JSON.stringify(d.bookmarks().map((b) => [b.title, b.page, b.url])), d.attachments().map((a) => a.name).join()];
     const before = attempt(() => what(doc));
     const after = before && attempt(() => what(back));
     if (after) before.forEach((x, i) => { if (x !== after[i]) throw new Error(`saving changed the ${["pages", "text", "bookmarks", "attachments"][i]}`); });
     back.close();
   }
-  await fresh((d) => d.clean({ links: true, metadata: true }));
+  await fresh((d) => d.clean({ links: true, metadata: true }), (d) => {
+    const left = d.audit().filter((f) => f.severity !== "info" || f.kind === "link");
+    if (left.length > 0) throw new Error(`clean leaves ${left[0].kind}: ${left[0].detail}`);
+  });
   if (n > 0) {
     await fresh((d) => {
       d.label("x", { rotate: 30, opacity: 0.5 });
@@ -81,18 +89,28 @@ export async function use(bytes, options = {}) {
     });
     await fresh((d) => d.page(0).strip({ text: true, images: true }));
     await fresh((d) => {
+      d.remove(0);
+      if (n > 2) d.reorder([...d.pages.keys()].reverse());
+    }, (d) => {
+      if (d.pageCount !== n - 1) throw new Error(`${d.pageCount} pages are left of ${n}, without one`);
+    });
+    await fresh((d) => {
       d.setMetadata({ title: "T", author: null });
       d.addBookmark("B", { page: 0 });
       d.append(d, { pages: 0, title: "again" });
       d.removeBookmarks();
-      d.attach("a.txt", "a");
+      d.attach("fuzz-0815.txt", "a");
       attempt(() => d.save({ dedupe: true }));
       d.encrypt({ userPassword: "" , ownerPassword: "o" });
     });
     const part = attempt(() => doc.extract([n - 1, 0].slice(0, n)));
     if (part) {
       const saved = attempt(() => part.save());
-      if (saved) (await PDF.open(saved)).close();
+      if (saved) {
+        const back = await PDF.open(saved);
+        if (back.pageCount !== Math.min(n, 2)) throw new Error("extract loses pages");
+        back.close();
+      }
       part.close();
     }
   }

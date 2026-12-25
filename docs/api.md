@@ -123,10 +123,15 @@ doc.rotate(90, [0, 1]); // Clockwise, on top of the turn they have
 doc.page(0).crop({ x0: 0, y0: 0, x1: 300, y1: 400 });
 ```
 
-`append` takes another `PDF` or the bytes of a file, and returns the new pages. Links, form fields, bookmarks and layers come along. Fields with a
-name that is taken get a new one. `bookmarks: false` leaves the bookmarks out, and `password` opens an encrypted source.
+`append` takes another `PDF` or the bytes of a file, and returns the new pages.
 
-A removed page is gone from the saved file, even when a link still leads to it.
+- **What comes along:** links, form fields, bookmarks, page labels and layers. Fields with a name that is taken get a new one, such as `name_2`.
+  `bookmarks: false` leaves the bookmarks out, and `password` opens an encrypted source.
+- **What does not:** attached files, scripts of the document, tags for screen readers, the language and the viewer settings. They belong to the document
+  and not to its pages. This also holds for `merge`, `extract` and `split`.
+
+A removed page is gone from the saved file, even when a link still leads to it. Its annotations, its form fields and what the tags say about it go with
+it. A page keeps its label when it moves.
 
 ```js
 const chapter = doc.extract([2, 0]); // A new document with these pages, in this order
@@ -184,7 +189,8 @@ their `states`, lists one of their `options`. All names and values are checked b
 
 `flatten({ annotations: true })` also flattens notes, stamps and highlights.
 
-Text that the font of a field cannot show is stored, and the viewer has to draw it. Signature fields can be read, but not signed.
+Text that the font of a field cannot show, such as Arabic, is stored, and the viewer has to draw it. With `flatten`, such text is an error, because nobody
+could draw it later. Signature fields can be read, but not signed.
 
 ## Metadata, bookmarks and attachments
 
@@ -203,7 +209,8 @@ doc.attach("data.csv", "a,b\n1,2\n", { type: "text/csv", description: "The numbe
 for (const file of doc.attachments()) store(file.data(), safeName(file.name));
 ```
 
-`setMetadata` removes the XMP metadata, because they would now say something else. `{ keepXmp: true }` as second argument keeps them.
+`setMetadata` removes the XMP metadata, because they would now say something else. `{ keepXmp: true }` as second argument keeps them. Every
+attachment needs a name of its own.
 
 ## Active content
 
@@ -230,6 +237,8 @@ doc.decrypt(); // The next save is without encryption again
 
 - **Nobody independent has audited the encryption code**, and its timing depends on the data. Do not use it where an attacker can measure how long it
   takes.
+- Passwords are prepared as PDF 2.0 asks: letters that can be written in several ways become one, and invisible characters do not count.
+  A few programs skip this step. With letters outside ASCII, they may not accept the password.
 - With only an `ownerPassword`, everyone can open the file. The permissions are then a request that viewers may respect or not.
 - **A file that was encrypted when you opened it is saved without encryption**, unless you call `encrypt`.
 - The random bytes come from `crypto.getRandomValues`. Without it, encryption fails. There is no weaker replacement.
@@ -260,7 +269,8 @@ await init(); // Loads the WebAssembly file now and not at the first document
 
 ### Errors
 
-Every error is a `PdfError` with a `code`, and most have a class of their own: [the list is in limits.md](limits.md#errors).
+Every error is a `PdfError` with a `code`, and most have a class of their own: [the list is in limits.md](limits.md#errors). The only others are those
+that your own stream or callback throws. They come through as they are.
 
 ### Content security policy
 

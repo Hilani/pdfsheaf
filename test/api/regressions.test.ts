@@ -121,6 +121,31 @@ describe("pages", () => {
   });
 });
 
+describe("the only page", () => {
+  it("can be removed, whatever is wrong with the page tree", async () => {
+    const page = "<</Type/Page/MediaBox[0 0 9 9]>>";
+    const linked = "<</Type/Catalog/Pages 2 0 R/OpenAction[4 0 R/Fit]>>";
+    for (const objects of [
+      ["<</Type/Catalog/Pages 2 0 R>>", page], [page, "<</Type/Pages/Kids[1 0 R]/Count 1>>"], [page],
+      [linked, "<</Type/Pages/Kids[3 0 R]/Count 1>>", page, "<</Type/Page/MediaBox[0 0 5 5]>>"],
+    ]) {
+      const doc = await PDF.open(pdf(objects));
+      expect(doc.pageCount, objects[0]).toBe(1);
+      expect((await again(doc)).pageCount, objects[0]).toBe(1);
+      doc.remove(0);
+      expect((await again(doc)).pageCount, objects[0]).toBe(0);
+    }
+  });
+
+  it("is one number in an encoding, however it is written", async () => {
+    const font = "<</Type/Font/Subtype/Type1/BaseFont/X/Encoding<</Differences[65.0/B 0.4/C]>>>>";
+    const doc = await PDF.open(pdf(["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 99 99]>>",
+      "<</Type/Page/Parent 2 0 R/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>", stream("BT /F 9 Tf 9 9 Td (A\\000) Tj ET"), font]));
+    expect(doc.text()).toBe("BC");
+    expect((await again(doc)).text()).toBe("BC");
+  });
+});
+
 describe("cleaning", () => {
   const page = (font: string): Uint8Array => pdf([
     "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 99 99]>>",

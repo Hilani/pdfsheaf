@@ -303,7 +303,11 @@ pub fn c_attachments(h: u64) -> i64 { with(h) { mut s => try { s.doc.need_open()
 
 @export("bpdf_attach")
 pub fn c_attach(h: u64, name: [u8], data: [u8], mime: [u8], description: [u8]) -> i64 {
-    with(h) { mut s => try { s.doc.need_open()?; bytes_of("${s.doc.attach(text(name), data, text(mime), text(description))?}") } }
+    with(h) { mut s => try {
+        s.doc.need_open()?
+        if s.doc.has_file(text(name)) { fail bpypdf.Error.Argument("there is already an attachment with the name '${text(name)}'") }
+        bytes_of("${s.doc.attach(text(name), data, text(mime), text(description))?}")
+    } }
 }
 
 // ---- Forms -----------------------------------------------------------------------------------

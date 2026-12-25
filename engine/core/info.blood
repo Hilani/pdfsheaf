@@ -252,7 +252,7 @@ pub fn Doc.outline(d: Doc) -> Vec<OutlineItem> {
     let out: Vec<OutlineItem> = []
     for m in d.marks() {
         // In a damaged file, the list can lead to something that is no bookmark.
-        if as_dict(d.at(m.num)) is .Some(x) && !x.has("Title") && !x.has("First") { continue }
+        if as_dict(d.at(m.num)) is .Some(x) && !x.has("Title") && !x.has("First") && !x.has("Dest") && !x.has("A") && (!x.has("Parent") || x.has("Type")) { continue }
         out.push(OutlineItem {
             num: m.num, level: m.level, title: text_of(m.title), target: d.target(index, m.dest), uri: m.uri.clone(),
             color: [m.color[0], m.color[1], m.color[2]], bold: (m.flags & 2) != 0, italic: (m.flags & 1) != 0, open: m.open,
@@ -466,12 +466,17 @@ priv fn Doc.read_file_spec(d: Doc, spec: Obj, key: str, mut seen: Set<u32>, mut 
     out.push(Attachment { name, num, size, description: d.get_text(x, "Desc") })
 }
 
+/// Whether the list of embedded files has this name already.
+pub fn Doc.has_file(d: Doc, name: str) -> bool {
+    let key = text_bytes(name)
+    if d.root() is .Some(root) && d.get_dict(root, "Names") is .Some(names) && names.get("EmbeddedFiles") is .Some(t) {
+        for e in d.name_tree(t) { if e.0 == key { return true } }
+    }
+    false
+}
+
 /// Embeds a file and returns the object number of its file specification.
 pub fn Doc.attach(mut d: Doc, name: str, data: [u8], mime: str, description: str) -> u32 fails { Error } {
-    let names = d.child(d.root_num()?, "Names", Dict.new())?
-    let list = if as_dict(d.at(names)) is .Some(x) && x.get("EmbeddedFiles") is .Some(t) { d.name_tree(t) } else { [] }
-    let key = text_bytes(name)
-    for e in list { if e.0 == key { fail .Argument("there is already an attachment with the name '$name'") } }
     let s = Dict.new()
     s.set("Type", .Name("EmbeddedFile"))
     if mime != "" { let raw: [u8] = mime; s.set("Subtype", .Name(escape_name(raw))) }
@@ -490,7 +495,9 @@ pub fn Doc.attach(mut d: Doc, name: str, data: [u8], mime: str, description: str
     if description != "" { spec.set("Desc", text_obj(description)) }
     spec.set("EF", .Dict(move ef))
     let num = d.add(.Dict(move spec))?
-    list.push((move key, Obj.Ref { num, gen: 0 }))
+    let names = d.child(d.root_num()?, "Names", Dict.new())?
+    let list = if as_dict(d.at(names)) is .Some(x) && x.get("EmbeddedFiles") is .Some(t) { d.name_tree(t) } else { [] }
+    list.push((text_bytes(name), Obj.Ref { num, gen: 0 }))
     let _ = d.set_key(names, "EmbeddedFiles", .Dict(name_node(move list)))
     num
 }

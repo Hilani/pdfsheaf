@@ -114,13 +114,15 @@ export function preparePassword(password: string): Uint8Array<ArrayBuffer> {
 
 /** The byte forms a password may have. New files use the form above. Other programs often write it as it is, and old ones in Latin-1. */
 function passwordForms(password: string | Uint8Array): Uint8Array[] {
-  if (password instanceof Uint8Array) return [password];
+  if (password instanceof Uint8Array) return password.length > 127 ? [password, password.slice(0, 127)] : [password];
   if (typeof password !== "string") throw new ArgumentError(`the password must be text or bytes, not ${kindOf(password)}`);
   const forms: Uint8Array[] = [new TextEncoder().encode(password)];
   const normal = preparePassword(password);
   if (String(normal) !== String(forms[0])) forms.push(normal);
   const codes = [...password].map((c) => c.codePointAt(0) as number);
   if (codes.some((c) => c > 127) && codes.every((c) => c < 256)) forms.push(Uint8Array.from(codes));
+  // AES-256 only looks at the first 127 bytes, and some programs cut there.
+  for (const form of [...forms]) if (form.length > 127) forms.push(form.slice(0, 127));
   return forms;
 }
 

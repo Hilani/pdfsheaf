@@ -72,13 +72,16 @@ pub fn Doc.set_kids(mut d: Doc, num: u32, kids: Vec<Obj>, keep: Vec<bool>) {
 /// Takes out the parts of the structure tree that are about pages in `d.gone`. They can repeat the
 /// text of the page.
 pub fn Doc.trim_structure(mut d: Doc) {
-    let gone = std.mem.replace(mut d.gone, Set.new())
-    if gone.len() == 0 { return }
+    if d.gone.len() == d.trimmed { return }
+    d.trimmed = d.gone.len()
     let top = if d.root() is .Some(r) { ref_of(r, "StructTreeRoot") ?? 0 } else { 0 }
     let root = ref_of(d.trailer, "Root") ?? return
     if as_dict(d.at(top)).is_none() { let _ = d.drop_key(root, "StructTreeRoot"); return }
     let seen: Set<u32> = Set.new()
-    if d.trim_node(.Ref { num: top, gen: 0 }, 0, gone, mut seen, 0) is .None { let _ = d.drop_key(root, "StructTreeRoot") }
+    let gone = std.mem.take(mut d.gone)
+    let left = d.trim_node(.Ref { num: top, gen: 0 }, 0, gone, mut seen, 0)
+    d.gone = move gone
+    if left is .None { let _ = d.drop_key(root, "StructTreeRoot") }
 }
 
 /// A node of the structure tree without the parts about pages that are gone, or nothing when no

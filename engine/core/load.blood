@@ -300,7 +300,7 @@ priv fn Doc.load_all(mut d: Doc) fails { Error } {
 priv fn Doc.settle_root(mut d: Doc) fails { Error } {
     let direct: Option<Dict> = .None
     if d.root() is .Some(r) {
-        if ref_of(d.trailer, "Root") is .Some(n) && d.at(n) is .Dict(_) { return }
+        if ref_of(d.trailer, "Root") is .Some(n) && d.at(n) is .Dict(_) && !d.pages.contains(n) { return }
         direct = .Some(r.to_owned())
     } else {
         if d.pages.is_empty() { fail .Malformed("there is no document catalog and there are no pages") }

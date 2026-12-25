@@ -19,7 +19,9 @@ pub fn Doc.list_pages(mut d: Doc) fails { Error } {
         // Other readers may see other pages in such a tree, so saving writes a new one.
         if !sound { d.moved = true }
     }
-    if found.is_empty() {
+    // A sound file can be without pages. Then a page that something still links to is not one of them.
+    let none = !d.rebuilt && as_dict(d.at(top)) is .Some(x) && d.get(x, "Kids") is .Array(ks) && ks.is_empty() && is_named(x, "Type", "Pages")
+    if found.is_empty() && !none {
         // No usable tree: take every page object in the file.
         for i in 0..d.objs.len() {
             if d.objs[i] is .Dict(x) && is_named(x, "Type", "Page") && !x.has("Kids") && found.len() < MAX_PAGES { found.push(d.nums[i]) }
@@ -154,7 +156,7 @@ pub fn Doc.insert_pages(mut d: Doc, at: u64, nums: [u32]) {
 
 /// Takes a page out. Its content is not written any more, even if something still links to it.
 pub fn Doc.remove_page(mut d: Doc, i: u64) fails { Error } {
-    let _ = d.page(i)?
+    let _ = d.gone.insert(d.page(i)?)
     let _ = d.pages.try_remove(i)
     d.moved = true
 }
@@ -185,7 +187,7 @@ pub fn Doc.sync_pages(mut d: Doc) fails { Error } {
     let root = ref_of(d.trailer, "Root") ?? fail .Malformed("no document catalog")
     let tree = if d.root() is .Some(r) { ref_of(r, "Pages") ?? 0 } else { 0 }
     // In a damaged file it can lead nowhere, or to a page. Then the tree gets an object of its own.
-    if tree == 0 || tree == root || !(d.at(tree) is .Dict(_)) || d.pages.contains(tree) {
+    if tree == 0 || tree == root || !(d.at(tree) is .Dict(_)) || d.pages.contains(tree) || d.gone.contains(tree) {
         tree = d.add(.Null)?
         let _ = d.set_key(root, "Pages", Obj.Ref { num: tree, gen: 0 })
     }

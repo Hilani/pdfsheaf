@@ -94,7 +94,7 @@ import { LimitError, PDF } from "pdfsheaf";
 
 try {
   const doc = await PDF.open(upload, { limits: { memory: 64 * 1024 * 1024, work: 2000 } });
-  const risky = doc.audit().filter((f) => f.severity === "high"); // Scripts, programs to start, attached files
+  const risky = doc.audit().filter((f) => f.severity !== "info"); // Scripts, programs to start, attached files
   doc.clean();
   store(doc.save());
 } catch (error) {
