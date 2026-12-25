@@ -1,0 +1,11 @@
+node_modules/
+dist/
+build/
+.blood/
+*.tgz
+test/corpus/
+.wrangler/
+.vite/
+coverage/
+__pycache__/
+.DS_Store
