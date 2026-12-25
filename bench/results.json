@@ -1,0 +1,183 @@
+{
+  "date": "2026-12-25",
+  "node": "v24.24.0",
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "libraries": {
+    "pdfsheaf": {
+      "version": "0.1.0",
+      "size": {
+        "raw": 1425245,
+        "gzip": 506884
+      },
+      "ms": {
+        "text-intro": {
+          "first": 118.88710099999999,
+          "median": 60.72615999999999,
+          "result": 248626
+        },
+        "text-book": {
+          "first": 1114.456674,
+          "median": 885.2787920000001,
+          "result": 4489990
+        },
+        "merge": {
+          "first": 224.30060899999998,
+          "median": 109.79061999999999,
+          "result": 3605319
+        },
+        "resave-book": {
+          "first": 594.765817,
+          "median": 455.8446920000001,
+          "result": 6321110
+        },
+        "mark-book": {
+          "first": 1098.735926,
+          "median": 1016.2571930000004,
+          "result": 6761671
+        }
+      }
+    },
+    "pdf-lib": {
+      "version": "1.17.1",
+      "size": {
+        "raw": 439076,
+        "gzip": 181085
+      },
+      "ms": {
+        "text-intro": null,
+        "text-book": null,
+        "merge": {
+          "first": 724.464512,
+          "median": 537.3156249999993,
+          "result": 3644656
+        },
+        "resave-book": {
+          "first": 3249.489258,
+          "median": 3075.210009999999,
+          "result": 6829056
+        },
+        "mark-book": {
+          "first": 4355.513607,
+          "median": 4215.516197000001,
+          "result": 7328599
+        }
+      }
+    },
+    "@cantoo/pdf-lib": {
+      "version": "2.11.1",
+      "size": {
+        "raw": 607428,
+        "gzip": 255323
+      },
+      "ms": {
+        "text-intro": {
+          "first": 325.33683299999996,
+          "median": 191.10426999999981,
+          "result": 208974
+        },
+        "text-book": {
+          "first": 4850.413542,
+          "median": 4430.46104,
+          "result": 3949516
+        },
+        "merge": {
+          "first": 1211.4953329999998,
+          "median": 750.4055670000007,
+          "result": 3751810
+        },
+        "resave-book": {
+          "first": 28023.073654,
+          "median": 16762.390603000007,
+          "result": 7386107
+        },
+        "mark-book": {
+          "first": 33838.52403,
+          "median": 19067.652671999997,
+          "result": 8356382
+        }
+      }
+    },
+    "unpdf": {
+      "version": "3.1.0",
+      "size": {
+        "raw": 2295541,
+        "gzip": 727139
+      },
+      "ms": {
+        "text-intro": {
+          "first": 933.4977710000001,
+          "median": 619.0096990000002,
+          "result": 252839
+        },
+        "text-book": {
+          "first": 10918.642422,
+          "median": 9429.614846999997,
+          "result": 4488090
+        },
+        "merge": null,
+        "resave-book": null,
+        "mark-book": null
+      }
+    },
+    "mupdf": {
+      "version": "1.28.6",
+      "size": {
+        "raw": 10507268,
+        "gzip": 4779589
+      },
+      "ms": {
+        "text-intro": {
+          "first": 303.54842700000006,
+          "median": 177.174308,
+          "result": 254554
+        },
+        "text-book": {
+          "first": 3095.7126980000003,
+          "median": 2611.0361650000013,
+          "result": 4532346
+        },
+        "merge": {
+          "first": 160.089183,
+          "median": 79.38478400000002,
+          "result": 3468598
+        },
+        "resave-book": {
+          "first": 1601.80016,
+          "median": 1708.0327660000003,
+          "result": 6500044
+        },
+        "mark-book": null
+      }
+    },
+    "@embedpdf/pdfium": {
+      "version": "2.15.1",
+      "size": {
+        "raw": 4803817,
+        "gzip": 2186686
+      },
+      "ms": {
+        "text-intro": {
+          "first": 300.924808,
+          "median": 208.95941700000003,
+          "result": 256741
+        },
+        "text-book": {
+          "first": 3687.854246,
+          "median": 3498.0944739999995,
+          "result": 4572890
+        },
+        "merge": {
+          "first": 218.075536,
+          "median": 135.12790799999993,
+          "result": 4511677
+        },
+        "resave-book": {
+          "first": 3011.299968,
+          "median": 2968.637806999999,
+          "result": 13673615
+        },
+        "mark-book": null
+      }
+    }
+  }
+}

@@ -21,7 +21,18 @@ const libraries = {
     };
   },
   "pdf-lib": async () => pdfLib(await import("pdf-lib")),
-  "@cantoo/pdf-lib": async () => pdfLib(await import("@cantoo/pdf-lib")),
+  "@cantoo/pdf-lib": async () => {
+    const lib = await import("@cantoo/pdf-lib");
+    return {
+      ...pdfLib(lib),
+      async text(bytes) {
+        const doc = await lib.PDFDocument.load(bytes);
+        let n = 0;
+        for (const page of doc.getPages()) for (const asset of page.extractContents()) if (asset.kind === "text") n += asset.getText().length;
+        return n;
+      },
+    };
+  },
   unpdf: async () => {
     const { extractText } = await import("unpdf");
     return { async text(bytes) { return (await extractText(bytes, { mergePages: true })).text.length; } };
@@ -71,11 +82,49 @@ const libraries = {
     const pdfium = await init({ wasmBinary: wasm });
     pdfium.PDFiumExt_Init();
     const { malloc, free } = pdfium.pdfium.wasmExports;
+    const open = (bytes) => {
+      const at = malloc(bytes.length);
+      pdfium.pdfium.HEAPU8.set(bytes, at);
+      return [pdfium.FPDF_LoadMemDocument(at, bytes.length, ""), at];
+    };
+    const save = (doc) => {
+      const writer = pdfium.PDFiumExt_OpenFileWriter();
+      pdfium.PDFiumExt_SaveAsCopy(doc, writer);
+      const size = pdfium.PDFiumExt_GetFileWriterSize(writer);
+      const at = malloc(size);
+      pdfium.PDFiumExt_GetFileWriterData(writer, at, size);
+      const data = pdfium.pdfium.HEAPU8.slice(at, at + size);
+      free(at);
+      pdfium.PDFiumExt_CloseFileWriter(writer);
+      return data.length;
+    };
     return {
+      async resave(bytes) {
+        const [doc, at] = open(bytes);
+        for (let i = 0; i < pdfium.FPDF_GetPageCount(doc); i++) {
+          const page = pdfium.FPDF_LoadPage(doc, i);
+          pdfium.FPDFPage_SetRotation(page, 1);
+          pdfium.FPDF_ClosePage(page);
+        }
+        const n = save(doc);
+        pdfium.FPDF_CloseDocument(doc);
+        free(at);
+        return n;
+      },
+      async merge(list) {
+        const out = pdfium.FPDF_CreateNewDocument();
+        for (const bytes of list) {
+          const [doc, at] = open(bytes);
+          if (!pdfium.FPDF_ImportPages(out, doc, "", pdfium.FPDF_GetPageCount(out))) throw new Error("not merged");
+          pdfium.FPDF_CloseDocument(doc);
+          free(at);
+        }
+        const n = save(out);
+        pdfium.FPDF_CloseDocument(out);
+        return n;
+      },
       async text(bytes) {
-        const at = malloc(bytes.length);
-        pdfium.pdfium.HEAPU8.set(bytes, at);
-        const doc = pdfium.FPDF_LoadMemDocument(at, bytes.length, "");
+        const [doc, at] = open(bytes);
         let n = 0;
         for (let i = 0; i < pdfium.FPDF_GetPageCount(doc); i++) {
           const page = pdfium.FPDF_LoadPage(doc, i);

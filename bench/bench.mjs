@@ -74,10 +74,10 @@ const rows = [
   ...Object.entries(TASKS).map(([task, label]) => [label, ...LIBRARIES.map((n) => time(results.libraries[n].ms[task]))]),
 ];
 const table = [head, head.map((_, i) => (i ? "---:" : "---")), ...rows].map((r) => `| ${r.join(" | ")} |`).join("\n");
-const note = `Median of ${runs} runs with Node.js ${results.node.slice(1)} on ${results.cpu}, ${results.date}. "–" means that the library has no function for it.`;
+const note = `Median of ${runs} runs with Node.js ${results.node.slice(1)} on ${results.cpu}, ${results.date}. "–" was not measured: the library has no function for it, or only building blocks.`;
 writeFileSync(join(HERE, "RESULTS.md"), `# Benchmark\n\n${table}\n\n${note}\n\nMade by [bench.mjs](bench.mjs); the code for each library is in [run.mjs](run.mjs).\n`);
 const readme = join(ROOT, "README.md");
 const text = readFileSync(readme, "utf8");
-const marked = /(<!-- bench -->\n)[\s\S]*?(\n<!-- \/bench -->)/;
-if (marked.test(text)) writeFileSync(readme, text.replace(marked, (_, a, b) => `${a}${table}\n\n${note}${b}`));
+const marked = /(<!-- bench -->\n)[\s\S]*?(<!-- \/bench -->)/;
+if (marked.test(text)) writeFileSync(readme, text.replace(marked, (_, a, b) => `${a}${table}\n\n${note}\n${b}`));
 console.log(`\n${table}`);

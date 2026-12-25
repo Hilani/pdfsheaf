@@ -1,7 +1,7 @@
 # How pdfsheaf is tested
 
-Every number here comes from a command that you can run yourself. The numbers are from @@DATE@@, with the WebAssembly file whose SHA-256 begins with
-`@@SHA@@`.
+Every number here comes from a command that you can run yourself. The numbers are from 25 December 2026, with the WebAssembly file whose SHA-256 begins with
+`92f73c6b327a`.
 
 These tests find mistakes. They do not prove that none are left.
 
@@ -12,8 +12,8 @@ GitHub Actions runs these for each push: see [test.yml](../.github/workflows/tes
 | What | Command | Result |
 |---|---|---|
 | API, command line, demo page and documentation in Node.js 22 | `npm test -- --project node` | @@NODE@@ |
-| The same API tests in Chromium and in workerd, the runtime of Cloudflare Workers | `npm test -- --project browser --project workerd` | @@CHROMIUM@@ |
-| The same API tests in Firefox and WebKit | `BROWSERS=firefox,webkit npm test -- --project browser` | @@OTHERS@@ |
+| The same API tests in Chromium and in workerd, the runtime of Cloudflare Workers | `npm test -- --project browser --project workerd` | 154 tests pass in each |
+| The same API tests in Firefox and WebKit | `BROWSERS=firefox,webkit npm test -- --project browser` | 154 tests pass in each |
 | Memory: 10,000 documents opened, changed and dropped in one process | part of `npm test` | no growth |
 | The packed npm package: Node.js with `import` and `require`, TypeScript, Vite, webpack, esbuild, a plain page, a Worker, the examples, Deno and Bun | `npm run test:package` | all work |
 | The shape of the package and its types | `npm run lint:package` | no complaints |
@@ -23,14 +23,14 @@ A test checks that the WebAssembly file imports nothing. Another one runs every 
 
 ## Do the tests notice mistakes?
 
-`npm run test:break` breaks the code on purpose, in @@BREAKS@@ places of the wrapper, the hardening and the engine. For example, it makes the random bytes always
-the same, or lets removed pages stay in the file. The tests must fail each time. **All @@BREAKS@@ are noticed.**
+`npm run test:break` breaks the code on purpose, in 69 places of the wrapper, the hardening and the engine. For example, it makes the random bytes always
+the same, or lets removed pages stay in the file. The tests must fail each time. **All 69 are noticed.**
 
 ## Real PDFs
 
-`node test/outside/get-corpus.mjs` downloads @@CORPUS@@ PDFs from @@SOURCES@@ open source projects: papers, manuals, forms, and the odd files that other PDF
-libraries keep as test cases. [corpus.json](../test/outside/corpus.json) says where each one comes from and under which licence. They are not in this
-repository. A [weekly job](../.github/workflows/corpus.yml) repeats all of this.
+`node test/outside/get-corpus.mjs` downloads 2,605 PDFs: manuals, papers, slides, forms and the odd files that other PDF libraries keep as test cases. They come
+from 38 documentation packages of Ubuntu 24.04 (main and universe, so with free licences) and from four repositories of PDF projects.
+[corpus.json](../test/outside/corpus.json) names each source with its exact version. The files are not in this repository. A [weekly job](../.github/workflows/corpus.yml) repeats all of this.
 
 ### Text
 
@@ -38,14 +38,16 @@ repository. A [weekly job](../.github/workflows/corpus.yml) repeats all of this.
 
 | | |
 |---|---:|
-| Files that open | @@OPENED@@ |
-| Files that do not | @@NOT_OPENED@@ |
-| Pages compared | @@PAGES@@ |
-| Characters compared | @@CHARS@@ |
-| Same characters, as a mean over the files | @@SAMECHARS@@ |
-| Same words, as a mean over the files | @@SAMEWORDS@@ |
-| Files with 99 % of the characters or more | @@FILES99@@ |
-| Files below 90 % | @@FILES90@@ |
+| Files that pdfsheaf opens | 2,585 |
+| Files that need a password | 16 |
+| Files that are too damaged | 4 |
+| Files with text in both, compared | 2,568 |
+| Pages compared | 17,000 |
+| Characters compared | 21,656,886 |
+| Same characters | 99.81 % |
+| Same words | 97.12 % |
+| Files where 99 % of the characters or more are the same | 2,434 |
+| Files where less than 90 % are the same | 86 |
 
 Most files below 90 % have a font that does not say what its glyphs mean. PDFium then gives other characters, and pdfsheaf gives none. Two readers
 never agree completely. The order of the text and the breaks between words differ more often than the characters.
@@ -61,10 +63,12 @@ then uses three other tools:
 
 | | Files written | Pages drawn | Differences |
 |---|---:|---:|---:|
-| All eleven changes on @@MADE_SOURCES@@ PDFs | @@MADE@@ | @@MADE_PAGES@@ | @@MADE_BAD@@ |
-| Save, extract and remove on all PDFs | @@ALL@@ | @@ALL_PAGES@@ | @@ALL_BAD@@ |
+| All eleven changes on 400 PDFs | 4,151 | 7,316 | 0 |
+| Save, extract and remove on all PDFs | 6,078 | 10,363 | 0 |
 
-@@KNOWN@@
+Not in the last column are 11 files that `check.py` lists with a reason. Four PDFs have a stream that is damaged in the original. pdfsheaf carries it over as it is,
+and qpdf complains about it (9 files). In one PDF, cleaning and flattening change the picture, and they should: the icons of attached files go together with the files
+(2 files).
 
 ## Damaged and hostile files
 
@@ -72,14 +76,14 @@ then uses three other tools:
 saved must open again with the same pages, text, bookmarks and attachments. After `clean()`, `audit()` must find nothing. After a failed call, the
 document must be the same to the last byte. @@FUZZ@@
 
-**Built to be heavy.** `node test/fuzz/hostile.mjs` has @@HOSTILE@@ files that try to use endless time or memory: decompression bombs, circles of
+**Built to be heavy.** `node test/fuzz/hostile.mjs` has 24 files that try to use endless time or memory: decompression bombs, circles of
 references, deep nesting, a million keys. With the default limits, each one ended @@HOSTILE_SLOW@@, and none broke a limit.
 
-**The limits for ordinary files.** `node test/outside/work.mjs FOLDER` tells how much work real documents need. @@WORK@@
+**The limits for ordinary files.** `node test/outside/work.mjs FOLDER` tells how much work real documents need. Of the 2,585 files, none needed more than 1,000 units to open, to read all text or to save. 11 needed more than 300 for the text. The default is 20,000.
 
 ## Upstream's tests
 
-The engine still passes the @@UPSTREAM@@ tests of bpypdf, run through its own Python interface.
+The engine still passes the 846 tests of bpypdf, run through its own Python interface. Two more are skipped, because PDFium cannot open their files.
 
 ## Not tested
 

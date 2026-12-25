@@ -1,5 +1,5 @@
 /**
- * Fetches the real PDFs that the comparisons, the fuzzer and the benchmark use: about 3,200 files, 1.3 GB with everything around them.
+ * Fetches the real PDFs that the comparisons, the fuzzer and the benchmark use: 2,605 files, 1.6 GB with everything around them.
  *
  *     node test/outside/get-corpus.mjs [FOLDER] [NAME...]        the default folder is test/corpus, which Git ignores
  *
