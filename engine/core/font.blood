@@ -258,7 +258,7 @@ pub fn Doc.read_font(d: Doc, x: Dict) -> Font fails { Error } {
 
 /// Decoded data, or nothing when the stream is broken. Limits still count.
 priv fn Doc.soft_decode(d: Doc, s: Stream) -> Vec<u8> fails { Error } {
-    try { d.decode(s, MAX_STREAM / 4)?.bytes } catch {
+    try { d.decode(s, d.max_stream / 4)?.bytes } catch {
         Error.Limit(m) => fail Error.Limit(m)
         _ => []
     }

@@ -1,9 +1,9 @@
-/// C ABI over the engine. Exports only: every function forwards to `bpypdf`. The one capability is
-/// starting threads, for text from many pages at once. No files, network, processes or clock.
+/// C ABI over the engine. Exports only: every function forwards to `bpypdf`. It has no capability:
+/// no files, network, processes, clock, random numbers or threads.
 Package {
     name: "bpypdf.cabi"
     src: "."
-    caps: [.Scheduler]
+    caps: []
     deps: [Dep { name: "bpypdf", caps: [] }]
     ffi: Ffi { symbols: ["bpdf_*"] }
 }

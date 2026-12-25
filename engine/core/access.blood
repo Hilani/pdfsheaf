@@ -191,7 +191,7 @@ priv fn put_in_dict(mut d: Dict, key: str, rest: str, move val: Option<Obj>) -> 
 pub fn Doc.stream_data(d: Doc, num: u32, decoded: bool) -> Vec<u8> fails { Error } {
     d.need_open()?
     let .Stream(s) = d.at(num) else { fail .Argument("object $num is not a stream") }
-    if decoded { d.decode(s, MAX_STREAM)?.bytes } else { d.raw(s) }
+    if decoded { d.decode(s, d.max_stream)?.bytes } else { d.raw(s) }
 }
 
 /// Replaces the data of stream object `num`, compressed when that helps.

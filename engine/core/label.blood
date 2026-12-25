@@ -1,0 +1,155 @@
+/// Lines of text in a standard font, and highlights. Added for pdfsheaf.
+namespace bpypdf
+
+/// The fonts that every PDF viewer has. The position is the number that callers use.
+priv const LABEL_FONTS: [(str, u64); 9] = [
+    ("Helvetica", 0), ("Helvetica-Bold", 1), ("Times-Roman", 2), ("Times-Bold", 3), ("Times-Italic", 4),
+    ("Times-BoldItalic", 5), ("Courier", 100), ("Courier-Bold", 100), ("Helvetica-Oblique", 0),
+]
+
+/// Text in Windows Latin encoding. A character that it does not have is an error: a question mark
+/// in its place would go unnoticed.
+priv fn label_bytes(text: str) -> Vec<u8> fails { Error } {
+    let out: Vec<u8> = []
+    for c in text.chars() {
+        let v: u32 = c
+        let hit: Option<u8> = .None
+        if v >= 32 && v < 127 { hit = .Some(v.to_u8()) }
+        else { for i in 128..256u64 { if WIN_ANSI[i].to_u32() == v && v != 0 { hit = .Some(i.to_u8()); break } } }
+        if hit is .Some(b) { out.push(b) } else {
+            let shown = ""
+            shown.push_scalar(v)
+            fail .Argument("the standard fonts have no character '$shown'")
+        }
+    }
+    out
+}
+
+priv fn label_font(font: u64) -> (str, u64) fails { Error } {
+    if font >= LABEL_FONTS.len() { fail .Argument("no standard font number $font") }
+    LABEL_FONTS[font]
+}
+
+/// How wide `text` is at size 1.
+pub fn label_width(text: str, font: u64) -> f64 fails { Error } {
+    let (_, table) = label_font(font)?
+    let w = 0.0
+    for b in label_bytes(text)? { w += core_width(table, b.to_u64()) }
+    w
+}
+
+/// How a line of text looks: font number, colour as red, green and blue from 0 to 1, and opacity.
+@derive(Copy)
+pub struct Ink { pub font: u64, pub color: [f64; 3], pub opacity: f64 }
+
+/// Font and opacity objects that a document has for its labels already.
+pub struct LabelCache { priv fonts: Map<u64, u32>, priv states: Map<i64, u32> }
+
+pub fn LabelCache.new() -> LabelCache { LabelCache { fonts: Map.new(), states: Map.new() } }
+
+/// The object under `key`, when it is still the kind that was put there.
+priv fn Doc.still(d: Doc, num: Option<u32>, key: str, want: str) -> Option<u32> {
+    let n = num ?? return .None
+    let x = as_dict(d.at(n)) ?? return .None
+    if d.get_name(x, key) == want { .Some(n) } else { .None }
+}
+
+/// The `/ExtGState` object for an opacity from 0 to 1.
+pub fn Doc.opacity_state(mut d: Doc, mut cache: LabelCache, opacity: f64) -> u32 fails { Error } {
+    let clear = std.num.clamp(opacity, 0.0, 1.0)
+    let key = (clear * 1000.0 + 0.5).to_i64()
+    if d.still(cache.states.lookup(key), "Type", "ExtGState") is .Some(n) { return n }
+    let x = Dict.new()
+    x.set("Type", .Name("ExtGState"))
+    x.set("ca", .Real(clear))
+    x.set("CA", .Real(clear))
+    let state = d.add(.Dict(move x))?
+    cache.states.insert(key, state)
+    state
+}
+
+/// Writes one line of text on page `num`. `m` places it: the text starts at the origin, on its
+/// baseline, one unit high.
+pub fn Doc.label(mut d: Doc, mut cache: LabelCache, num: u32, text: str, ink: Ink, m: Mat, over: bool) fails { Error } {
+    let _ = d.page_dict(num)?
+    let (name, _) = label_font(ink.font)?
+    let bytes = label_bytes(text)?
+    let font: u32 = 0
+    if d.still(cache.fonts.lookup(ink.font), "BaseFont", name) is .Some(n) { font = n } else {
+        let x = Dict.new()
+        x.set("Type", .Name("Font"))
+        x.set("Subtype", .Name("Type1"))
+        x.set("BaseFont", .Name(name))
+        x.set("Encoding", .Name("WinAnsiEncoding"))
+        font = d.add(.Dict(move x))?
+        cache.fonts.insert(ink.font, font)
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("q ")
+    let clear = std.num.clamp(ink.opacity, 0.0, 1.0)
+    if clear < 1.0 {
+        let state = d.opacity_state(mut cache, clear)?
+        out.push_str("/${d.add_resource(num, "ExtGState", "Bg", state)?} gs ")
+    }
+    let known = d.add_resource(num, "Font", "Bt", font)?
+    for c in ink.color { write_real(mut out, std.num.clamp(c, 0.0, 1.0)); out.push_byte(' ') }
+    out.push_str("rg ")
+    for v in [m.a, m.b, m.c, m.d, m.e, m.f] { write_real(mut out, v); out.push_byte(' ') }
+    out.push_str("cm BT /$known 1 Tf ")
+    write_string(mut out, bytes)
+    out.push_str(" Tj ET Q\n")
+    if over { d.wrap_content(num, [], out.view_of())? } else { d.wrap_content(num, out.view_of(), [])? }
+}
+
+/// Adds a highlight annotation over the given boxes, with an appearance of its own.
+pub fn Doc.highlight(mut d: Doc, num: u32, boxes: [Rect], color: [f64; 3], note: str) -> u32 fails { Error } {
+    if boxes.is_empty() { fail .Argument("a highlight needs at least one box") }
+    let page = d.page_dict(num)?
+    let marks = if d.get(page, "Annots") is .Array(xs) { xs.clone() } else { [] }
+    let all = boxes[0]
+    let quads: Vec<Obj> = []
+    let draw = std.bytes.Bytes.new()
+    draw.push_str("/Hl gs ")
+    for c in color { write_real(mut draw, std.num.clamp(c, 0.0, 1.0)); draw.push_byte(' ') }
+    draw.push_str("rg\n")
+    for b in boxes {
+        all = all.union(b)
+        for v in [b.x0, b.y1, b.x1, b.y1, b.x0, b.y0, b.x1, b.y0] { quads.push(num_obj(v)) }
+        for v in [b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0] { write_real(mut draw, v); draw.push_byte(' ') }
+        draw.push_str("re f\n")
+    }
+    // Multiplied with what is below, so the text stays black.
+    let blend = Dict.new()
+    blend.set("Type", .Name("ExtGState"))
+    blend.set("BM", .Name("Multiply"))
+    let states = Dict.new()
+    states.set("Hl", .Dict(move blend))
+    let res = Dict.new()
+    res.set("ExtGState", .Dict(move states))
+    let group = Dict.new()
+    group.set("S", .Name("Transparency"))
+    let form = Dict.new()
+    form.set("Type", .Name("XObject"))
+    form.set("Subtype", .Name("Form"))
+    form.set("BBox", all.obj())
+    form.set("Resources", .Dict(move res))
+    form.set("Group", .Dict(move group))
+    let look = d.add_packed(move form, draw.into_vec())?
+    let ap = Dict.new()
+    ap.set("N", Obj.Ref { num: look, gen: 0 })
+    let x = Dict.new()
+    x.set("Type", .Name("Annot"))
+    x.set("Subtype", .Name("Highlight"))
+    x.set("Rect", all.obj())
+    x.set("QuadPoints", .Array(move quads))
+    x.set("C", .Array([num_obj(c) for c in color]))
+    // Shown on paper too.
+    x.set("F", .Int(4))
+    if note != "" { x.set("Contents", text_obj(note)) }
+    x.set("P", Obj.Ref { num, gen: 0 })
+    x.set("AP", .Dict(move ap))
+    let made = d.add(.Dict(move x))?
+    marks.push(Obj.Ref { num: made, gen: 0 })
+    let _ = d.set_key(num, "Annots", .Array(move marks))
+    made
+}

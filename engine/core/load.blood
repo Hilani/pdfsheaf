@@ -7,8 +7,15 @@ priv const MAX_SECTIONS: u64 = 4096
 /// Parses `data`. An encrypted file that the password does not open is returned locked: call
 /// [`Doc.unlock`] before reading it.
 pub fn Doc.open(move data: Vec<u8>, password: [u8]) -> Doc fails { Error } {
+    Doc.open_within(move data, password, MAX_STREAM, MAX_OBJ_NUM)?
+}
+
+/// The same with limits: the largest output of one decoded stream, and the most objects.
+pub fn Doc.open_within(move data: Vec<u8>, password: [u8], max_stream: u64, max_objects: u64) -> Doc fails { Error } {
     let d = Doc.empty()
     d.data = move data
+    d.max_stream = std.num.min(max_stream, MAX_STREAM)
+    d.max_objects = std.num.min(max_objects, MAX_OBJ_NUM)
     let n = d.data.len()
     let head = std.bytes.find(d.data, 0, std.num.min(n, 4096), b"%PDF-")
     let base = if head < std.num.min(n, 4096) { head } else { 0 }
@@ -113,14 +120,16 @@ priv fn Doc.read_table(mut d: Doc, from: u64, mut found: Vec<Located>) -> Dict f
             found.push(Located { num: num.to_u32(), gen: std.num.min(gen, 65535).to_u32(), place: if used && off > 0 { .At(off) } else { .Free } })
         }
     }
-    match move next_token(d.data, mut p, 0, true)? { .Value(.Dict(t)) => t, _ => bad("no trailer dictionary")? }
+    let tok = next_token(d.data, mut p, 0, true)?
+    d.charge(p - from)?
+    match move tok { .Value(.Dict(t)) => t, _ => bad("no trailer dictionary")? }
 }
 
 priv fn Doc.read_xref_stream(mut d: Doc, at: u64, mut found: Vec<Located>) -> Dict fails { Error } {
     let got = d.read_object(at)?
     let .Stream(s) = move got.obj else { return bad("no xref stream")? }
     if d.get_name(s.dict, "Type") != "XRef" { return bad("not an xref stream")? }
-    let body = d.decode(s, MAX_STREAM)?.bytes
+    let body = d.decode(s, d.max_stream)?.bytes
     d.charge(body.len())?
     let w: Vec<u64> = []
     if s.dict.get("W") is .Some(ws) && ws is .Array(xs) {
@@ -247,6 +256,7 @@ priv fn Doc.load_all(mut d: Doc) fails { Error } {
     let kept: Vec<Located> = Vec.with_capacity(found.len())
     for f in found {
         if f.num == 0 || d.index[f.num.to_u64()] != 0 { continue }
+        if kept.len() >= d.max_objects { fail .Limit("the file has too many objects") }
         kept.push(f)
         d.index[f.num.to_u64()] = kept.len().to_u32()
     }
@@ -391,6 +401,8 @@ priv fn Doc.unpack(mut d: Doc, kept: Vec<Located>, move packed: Vec<u64>) fails 
     while k < packed.len() {
         let .In { stream, .. } = kept[packed[k]].place else { break }
         let objs = d.open_object_stream(stream)?
+        // Where each object number is, made when an index turns out to be wrong.
+        let places: Map<u32, u64> = Map.new()
         while k < packed.len() {
             let i = packed[k]
             let .In { stream: same, slot } = kept[i].place else { break }
@@ -400,8 +412,9 @@ priv fn Doc.unpack(mut d: Doc, kept: Vec<Located>, move packed: Vec<u64>) fails 
             let at = slot.to_u64()
             if at < objs.len() && objs[at].num == kept[i].num {
                 d.objs[i] = std.mem.replace(mut objs[at].obj, .Null)
-            } else if objs.find_index({ o => o.num == kept[i].num }) is .Some(j) {
-                d.objs[i] = std.mem.replace(mut objs[j].obj, .Null)
+            } else {
+                if places.len() == 0 { for j in 0..objs.len() { if !places.contains(objs[j].num) { places.insert(objs[j].num, j) } } }
+                if places.lookup(kept[i].num) is .Some(j) { d.objs[i] = std.mem.replace(mut objs[j].obj, .Null) }
             }
         }
     }
@@ -413,7 +426,7 @@ priv fn Doc.open_object_stream(mut d: Doc, num: u32) -> Vec<Parsed> fails { Erro
     let .Stream(s) = d.objs[i] else { return out }
     let count = std.num.max(d.get_int(s.dict, "N") ?? 0, 0).to_u64()
     let first = std.num.max(d.get_int(s.dict, "First") ?? 0, 0).to_u64()
-    let body = try { d.decode(s, MAX_STREAM)?.bytes } catch {
+    let body = try { d.decode(s, d.max_stream)?.bytes } catch {
         Error.Limit(m) => fail Error.Limit(m)
         _ => return out
     }
@@ -515,6 +528,7 @@ priv fn Doc.unpack_everything(mut d: Doc) fails { Error } {
     for num in streams {
         for x in move d.open_object_stream(num)? {
             if x.num == 0 || d.slot(x.num).is_some() { continue }
+            if d.objs.len() >= d.max_objects { fail .Limit("the file has too many objects") }
             let at = x.num.to_u64()
             while d.index.len() <= at { d.index.push(0) }
             d.objs.push(move x.obj)

@@ -105,15 +105,17 @@ pub fn Doc.import_pages(mut d: Doc, src: Doc, list: [u64], at: u64) -> Vec<u32> 
     for i in list { let _ = src.page(i)? }
     let im = d.start_import(src)?
     let made: Vec<u32> = []
+    let taken: Set<u32> = Set.with_capacity(list.len())
     // Numbers first, so links between the pages find each other.
     for i in list {
         let p = src.pages[i].to_u64()
         let new = im.map[p]
-        if new == 0 || made.contains(new) || !(d.at(new) is .Null) {
+        if new == 0 || taken.contains(new) || !(d.at(new) is .Null) {
             if new != 0 { src.forget_annots(p.to_u32(), mut im) }
             new = d.add(.Null)?
             im.map[p] = new
         }
+        let _ = taken.insert(new)
         made.push(new)
     }
     for k in 0..list.len() {
@@ -217,22 +219,28 @@ priv fn Doc.adopt_fields(mut d: Doc, src: Doc, pages: [u32]) fails { Error } {
     let form = d.child(d.root_num()?, "AcroForm", Dict.new())?
     let fields: Vec<Obj> = []
     let names: Set<str> = Set.new()
+    let listed: Set<u32> = Set.new()
     if as_dict(d.at(form)) is .Some(f) && d.get(f, "Fields") is .Array(xs) {
         fields = xs.clone()
         for o in xs {
-            if o is .Ref { num, .. } { let _ = seen.insert(num) }
+            if o is .Ref { num, .. } { let _ = listed.insert(num) }
             if as_dict(d.resolve(o)) is .Some(x) { let _ = names.insert(d.get_text(x, "T")) }
         }
     }
     for t in tops {
-        let known = false
-        for o in fields { if o is .Ref { num, .. } && num == t { known = true; break } }
-        if known { continue }
+        if !listed.insert(t) { continue }
         let name = if as_dict(d.at(t)) is .Some(x) { d.get_text(x, "T") } else { "" }
         if names.contains(name) {
-            let n: u64 = 2
-            while names.contains("${name}_$n") { n += 1 }
-            name = "${name}_$n"
+            // Forms that are merged a thousand times have `name_2` to `name_1000` already, so look
+            // for a free number in growing steps and then between the last two.
+            let used: u64 = 1
+            let free: u64 = 2
+            while names.contains("${name}_$free") { used = free; free = free * 2 }
+            while free - used > 1 {
+                let mid = used + (free - used) / 2
+                if names.contains("${name}_$mid") { used = mid } else { free = mid }
+            }
+            name = "${name}_$free"
             let _ = d.set_key(t, "T", text_obj(name))
         }
         let _ = names.insert(name)
@@ -283,8 +291,9 @@ priv fn Doc.page_form(d: Doc, page: u32) -> Stream fails { Error } {
     Stream { dict: form, data: .Owned(move data) }
 }
 
-/// Draws a page of `src` onto page `num`. Stamping one page many times stores it once.
-pub fn Doc.stamp(mut d: Doc, num: u32, src: Doc, from: u32, m: Mat, over: bool, expand: bool) fails { Error } {
+/// Draws a page of `src` onto page `num`. Stamping one page many times stores it once. `state` is an
+/// `/ExtGState` object to draw it with, such as one for its opacity, or zero.
+pub fn Doc.stamp(mut d: Doc, num: u32, src: Doc, from: u32, m: Mat, over: bool, expand: bool, state: u32) fails { Error } {
     let im = d.start_import(src)?
     let made = im.forms.lookup(from) ?? 0
     if made == 0 {
@@ -298,26 +307,37 @@ pub fn Doc.stamp(mut d: Doc, num: u32, src: Doc, from: u32, m: Mat, over: bool, 
         for a in xs { if as_dict(src.resolve(a)) is .Some(x) { annots.push(.Dict(d.carry_dict(src, mut im, x)?)) } }
     }
     d.end_import(src, move im)?
-    d.place(num, made, src.page_box(from, "MediaBox"), m, over, expand)?
+    d.place(num, made, src.page_box(from, "MediaBox"), m, over, expand, state)?
     d.place_annots(num, move annots, m)?
 }
 
 /// Draws another page of the same document onto page `num`.
-pub fn Doc.stamp_own(mut d: Doc, num: u32, from: u32, m: Mat, over: bool, expand: bool) fails { Error } {
+pub fn Doc.stamp_own(mut d: Doc, num: u32, from: u32, m: Mat, over: bool, expand: bool, state: u32) fails { Error } {
     let form = d.page_form(from)?
     let made = d.add(.Stream(move form))?
     let annots: Vec<Obj> = []
     if d.get(d.page_dict(from)?, "Annots") is .Array(xs) {
         for a in xs { if as_dict(d.resolve(a)) is .Some(x) { annots.push(.Dict(x.to_owned())) } }
     }
-    d.place(num, made, d.page_box(from, "MediaBox"), m, over, expand)?
+    d.place(num, made, d.page_box(from, "MediaBox"), m, over, expand, state)?
     d.place_annots(num, move annots, m)?
 }
 
-priv fn Doc.place(mut d: Doc, num: u32, form: u32, size: Rect, m: Mat, over: bool, expand: bool) fails { Error } {
+priv fn Doc.place(mut d: Doc, num: u32, form: u32, size: Rect, m: Mat, over: bool, expand: bool, state: u32) fails { Error } {
     let name = d.add_resource(num, "XObject", "Bp", form)?
     let draw = std.bytes.Bytes.new()
     draw.push_str("q ")
+    if state > 0 {
+        draw.push_str("/${d.add_resource(num, "ExtGState", "Bg", state)?} gs ")
+        // As a group, so that the parts of the stamp do not shine through each other.
+        let _ = d.edit(form) { mut x => {
+            if !x.has("Group") {
+                let g = Dict.new()
+                g.set("S", .Name("Transparency"))
+                x.set("Group", .Dict(move g))
+            }
+        } }
+    }
     for v in [m.a, m.b, m.c, m.d, m.e, m.f] { write_real(mut draw, v); draw.push_byte(' ') }
     draw.push_str("cm /$name Do Q\n")
     if over { d.wrap_content(num, [], draw.view_of())? } else { d.wrap_content(num, draw.view_of(), [])? }

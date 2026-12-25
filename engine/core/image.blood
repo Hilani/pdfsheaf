@@ -105,7 +105,7 @@ pub fn Doc.inline_file(d: Doc, page: u32, index: u64) -> File fails { Error } {
 }
 
 priv fn Doc.export(d: Doc, s: Stream) -> File fails { Error } {
-    let got = d.decode(s, MAX_STREAM)?
+    let got = d.decode(s, d.max_stream)?
     match got.codec {
         "DCTDecode" => return File { ext: "jpg", bytes: got.bytes }
         "JPXDecode" => return File { ext: "jp2", bytes: got.bytes }
@@ -272,7 +272,7 @@ priv fn Doc.to_png(d: Doc, x: Dict, data: [u8]) -> Option<Vec<u8>> fails { Error
             if alpha is .Some(a) { line.push(a.at(i, y, w, rows)) }
         }
         out.push_bytes(line)
-        if out.len() > MAX_STREAM * 2 { fail .Limit("the image is larger than the limit") }
+        if out.len() > d.max_stream * 2 { fail .Limit("the image is larger than the limit") }
     }
     let raw = alpha.is_none() && gray && bits <= 8 && flip == (space.kind == Paint.Ink)
     let indexed = alpha.is_none() && space.kind == Paint.Indexed && bits <= 8
@@ -295,11 +295,11 @@ priv fn Doc.soft_mask(d: Doc, m: Stream) -> Option<Alpha> fails { Error } {
     if w == 0 || h == 0 || w > 1_000_000 || h > 1_000_000 { return .None }
     let bits = std.num.clamp(d.get_int(m.dict, "BitsPerComponent") ?? 8, 0, 16).to_u64()
     if bits != 1 && bits != 2 && bits != 4 && bits != 8 && bits != 16 { return .None }
-    let got = d.decode(m, MAX_STREAM)?
+    let got = d.decode(m, d.max_stream)?
     if got.codec != "" { return .None }
     let row = (w * bits + 7) / 8
     let rows = std.num.min(h, got.bytes.len() / row)
-    if rows * w > MAX_STREAM { fail .Limit("the image mask is larger than the limit") }
+    if rows * w > d.max_stream { fail .Limit("the image mask is larger than the limit") }
     let top: u32 = (1u32 << (std.num.min(bits, 8)).to_u32()) - 1
     let data: Vec<u8> = Vec.with_capacity(rows * w)
     for y in 0..rows {

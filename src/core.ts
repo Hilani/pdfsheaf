@@ -1,0 +1,255 @@
+/** One open document: an engine, a handle in it, and what JavaScript remembers about it. */
+
+import { type Arg, Engine, type EngineLimits } from "./engine.js";
+import { ArgumentError, LimitError, PasswordError } from "./errors.js";
+import type { EncryptOptions, Limits, OpenOptions, PageSelection, PdfInput } from "./types.js";
+
+/** Where the values of a dictionary come from, as `Doc.value_json` in the engine writes them. */
+export type Value = null | boolean | number | { n: string } | { s: string; t: string } | { r: [number, number] } | { a: unknown } | { d: unknown } | { x: unknown };
+
+export interface RawInfo {
+  version: string;
+  pages: number;
+  objects: number;
+  encrypted: boolean;
+  access: 0 | 1 | 2;
+  method: string;
+  permissions: number;
+  warnings: string[];
+}
+
+const MIB = 1_048_576;
+
+/** Cloudflare Workers have 128 MB for everything, so the defaults there are smaller. */
+function defaults(): EngineLimits & { input: number } {
+  const agent = (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent;
+  return agent === "Cloudflare-Workers"
+    ? { memory: 80 * MIB, work: 20_000, stream: 48 * MIB, objects: 250_000, input: Number.POSITIVE_INFINITY }
+    : { memory: 1024 * MIB, work: 20_000, stream: 256 * MIB, objects: 2_000_000, input: Number.POSITIVE_INFINITY };
+}
+
+export function fillLimits(limits: Limits = {}): EngineLimits & { input: number } {
+  const out = defaults();
+  for (const key of ["memory", "work", "stream", "objects", "input"] as const) {
+    const value = limits[key];
+    if (value === undefined) continue;
+    if (typeof value !== "number" || !(value > 0)) throw new ArgumentError(`limits.${key} must be a number above 0`);
+    out[key] = value;
+  }
+  // Above these the engine has limits of its own, and beyond 2^53 a number stops being exact.
+  out.work = Math.min(out.work, 1e9);
+  out.stream = Math.min(out.stream, 256 * MIB);
+  out.objects = Math.min(out.objects, 8_388_607);
+  return out;
+}
+
+/** Reads an input to the end, as the pieces it came in. */
+export async function readInput(input: PdfInput, most: number): Promise<Uint8Array[]> {
+  const pieces: Uint8Array[] = [];
+  let size = 0;
+  const add = (piece: unknown): void => {
+    const bytes = asBytes(piece);
+    if (!bytes) throw new ArgumentError("the stream gives something other than bytes");
+    size += bytes.length;
+    if (size > most) throw new LimitError(`the file is larger than limits.input allows (${most} bytes)`, "content");
+    pieces.push(bytes);
+  };
+  const direct = asBytes(input);
+  if (direct) {
+    add(direct);
+  } else if (typeof input !== "object" || input === null) {
+    throw new ArgumentError("a PDF must be given as bytes, or as something that has bytes, such as a File or a Response");
+  } else if ("getReader" in input && typeof input.getReader === "function") {
+    const reader = input.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        add(value);
+      }
+    } catch (error) {
+      await reader.cancel?.(error).catch(() => {});
+      throw error;
+    }
+  } else if ("arrayBuffer" in input && typeof input.arrayBuffer === "function") {
+    if ("size" in input && typeof input.size === "number" && input.size > most) {
+      throw new LimitError(`the file is larger than limits.input allows (${most} bytes)`, "content");
+    }
+    add(await input.arrayBuffer());
+  } else if (Symbol.asyncIterator in input) {
+    for await (const piece of input) add(piece);
+  } else {
+    throw new ArgumentError("a PDF must be given as bytes, or as something that has bytes, such as a File or a Response");
+  }
+  return pieces;
+}
+
+export function asBytes(input: unknown): Uint8Array | undefined {
+  if (input instanceof Uint8Array) return input;
+  if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  // Not `instanceof`: a buffer can come from another realm, such as an iframe or a test runner.
+  if (Object.prototype.toString.call(input) === "[object ArrayBuffer]") return new Uint8Array(input as ArrayBuffer);
+  return undefined;
+}
+
+/** The byte forms a password may have. New files use UTF-8 after NFKC; old ones often Latin-1. */
+function passwordForms(password: string | Uint8Array): Uint8Array[] {
+  if (typeof password !== "string") return [password];
+  const utf8 = new TextEncoder();
+  const forms = [utf8.encode(password)];
+  const normal = password.normalize("NFKC");
+  if (normal !== password) forms.push(utf8.encode(normal));
+  const codes = [...password].map((c) => c.codePointAt(0) as number);
+  if (codes.some((c) => c > 127) && codes.every((c) => c < 256)) forms.push(Uint8Array.from(codes));
+  return forms;
+}
+
+/** Opens a file in an engine and gives its handle. Fails when it stays locked. */
+export function openIn(engine: Engine, pieces: readonly Uint8Array[], password: OpenOptions["password"]): bigint {
+  const forms = passwordForms(password ?? "");
+  const handle = engine.open(pieces, forms[0] as Uint8Array);
+  try {
+    const locked = (): boolean => {
+      engine.call("info", handle);
+      const info = engine.json<RawInfo>(handle);
+      return info.encrypted && info.access === 0;
+    };
+    let shut = locked();
+    for (const form of shut ? forms.slice(1) : []) {
+      engine.call("unlock", handle, form);
+      engine.bytes(handle);
+      shut = locked();
+      if (!shut) break;
+    }
+    if (shut) {
+      const given = password !== undefined && password.length > 0;
+      throw new PasswordError(given ? "the password is wrong" : "the document needs a password", given ? "password_wrong" : "password_needed");
+    }
+  } catch (error) {
+    try {
+      engine.drop(handle);
+    } catch {
+      // The engine is gone, and the first error says why.
+    }
+    throw error;
+  }
+  return handle;
+}
+
+export class Core {
+  readonly engine: Engine;
+  readonly handle: bigint;
+  readonly limits: EngineLimits & { input: number };
+  readonly module: WebAssembly.Module;
+  /** Goes up with every change. */
+  version = 0;
+  lock: EncryptOptions | undefined;
+  /** Copies of other documents in this engine, for `stamp` and `append`. */
+  readonly #guests = new Map<Core, { version: number; handle: bigint }>();
+  #pages: number[] | undefined;
+  #places: Map<number, number> | undefined;
+
+  constructor(module: WebAssembly.Module, engine: Engine, handle: bigint, limits: EngineLimits & { input: number }) {
+    this.module = module;
+    this.engine = engine;
+    this.handle = handle;
+    this.limits = limits;
+  }
+
+  static start(module: WebAssembly.Module, limits: EngineLimits & { input: number }, open: (engine: Engine) => bigint): Core {
+    const engine = new Engine(module, limits);
+    return new Core(module, engine, engine.spend(() => open(engine)), limits);
+  }
+
+  /** Reads something. */
+  json<T>(name: string, ...args: Arg[]): T {
+    return this.engine.spend(() => {
+      this.engine.call(name, this.handle, ...args);
+      return this.engine.json<T>(this.handle);
+    });
+  }
+
+  text(name: string, ...args: Arg[]): string {
+    return this.engine.spend(() => {
+      this.engine.call(name, this.handle, ...args);
+      return this.engine.text(this.handle);
+    });
+  }
+
+  bytes(name: string, ...args: Arg[]): Uint8Array<ArrayBuffer> {
+    return this.engine.spend(() => {
+      this.engine.call(name, this.handle, ...args);
+      return this.engine.bytes(this.handle);
+    });
+  }
+
+  /** Changes something. */
+  change(name: string, ...args: Arg[]): string {
+    this.version++;
+    return this.text(name, ...args);
+  }
+
+  /** Object numbers of the pages, in order. */
+  get pages(): readonly number[] {
+    this.#pages ??= this.json<number[]>("pages");
+    return this.#pages;
+  }
+
+  /** Must follow every change of the page list. */
+  pagesChanged(): void {
+    this.#pages = undefined;
+    this.#places = undefined;
+  }
+
+  indexOf(page: number): number {
+    this.#places ??= new Map(this.pages.map((num, i) => [num, i]));
+    return this.#places.get(page) ?? -1;
+  }
+
+  /** Checks page numbers and gives them as a list. */
+  select(selection: PageSelection | undefined): number[] {
+    const count = this.pages.length;
+    if (selection === undefined) return Array.from({ length: count }, (_, i) => i);
+    if (typeof selection !== "number" && (typeof selection === "string" || typeof selection?.[Symbol.iterator] !== "function")) {
+      throw new ArgumentError("pages must be a page number or a list of page numbers; pageRange() reads text such as \"1-3\"");
+    }
+    const list = typeof selection === "number" ? [selection] : [...selection];
+    for (const i of list) {
+      if (!Number.isInteger(i) || i < 0 || i >= count) throw new ArgumentError(`there is no page ${i}: the document has ${count} pages, and they count from 0`);
+    }
+    return list;
+  }
+
+  /** The value at a path in an object; object 0 is the trailer. */
+  value<T = Value>(object: number, path: string): T | undefined {
+    const raw = this.text("get", object, path, 1);
+    return raw === "" ? undefined : (JSON.parse(raw) as T);
+  }
+
+  /**
+   * A copy of another document inside this engine, kept while neither changes. It lets one call use
+   * both, and a logo that is stamped a hundred times is copied once.
+   */
+  guest(other: Core): bigint {
+    const known = this.#guests.get(other);
+    if (known?.version === other.version) return known.handle;
+    if (known) this.engine.drop(known.handle);
+    this.#guests.delete(other);
+    const handle = other.engine.spend(() => {
+      other.engine.call("save", other.handle, 0, "", "", 0n, "");
+      return this.engine.openFrom(other.engine, other.handle);
+    });
+    for (const [core, guest] of this.#guests) {
+      if (this.#guests.size < 4) break;
+      this.engine.drop(guest.handle);
+      this.#guests.delete(core);
+    }
+    this.#guests.set(other, { version: other.version, handle });
+    return handle;
+  }
+
+  close(): void {
+    this.engine.close();
+    this.#guests.clear();
+  }
+}

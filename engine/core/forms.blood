@@ -49,11 +49,11 @@ priv fn Doc.value_text(d: Doc, o: Obj) -> Option<str> {
 }
 
 /// The value of `key` on a field or the nearest field above it.
-priv fn Doc.inherited(d: Doc, num: u32, key: str) -> Option<Obj> {
+priv fn Doc.inherited(d: Doc, num: u32, key: str) -> Option<view Obj> from { d } {
     let at = num
     for _ in 0..MAX_DEPTH {
         let x = as_dict(d.at(at)) ?? return .None
-        if x.get(key) is .Some(v) { return .Some(d.resolve(v).to_owned()) }
+        if x.get(key) is .Some(v) { return .Some(d.resolve(v)) }
         at = ref_of(x, "Parent") ?? return .None
     }
     .None
@@ -439,7 +439,9 @@ priv fn push_show(mut out: std.bytes.Bytes, x: f64, y: f64, mut at_x: f64, mut a
 pub fn Doc.flatten(mut d: Doc, num: u32, all: bool) -> u64 fails { Error } {
     let list = if d.get(d.page_dict(num)?, "Annots") is .Array(xs) { xs.clone() } else { return 0 }
     let keep: Vec<Obj> = []
-    let draw = std.bytes.Bytes.new()
+    // What to draw, and the matrix that puts it in place.
+    let forms: Vec<u32> = []
+    let places: Vec<[f64; 6]> = []
     let gone: u64 = 0
     for a in list {
         let x = if as_dict(d.resolve(a)) is .Some(y) { y.to_owned() } else { continue }
@@ -460,12 +462,19 @@ pub fn Doc.flatten(mut d: Doc, num: u32, all: bool) -> u64 fails { Error } {
         let sy = (area.y1 - area.y0) / (b.y1 - b.y0)
         let _ = d.set_key(form, "Type", .Name("XObject"))
         let _ = d.set_key(form, "Subtype", .Name("Form"))
-        let name = d.add_resource(num, "XObject", "Bf", form)?
-        draw.push_str("q ")
-        for v in [sx, 0.0, 0.0, sy, area.x0 - b.x0 * sx, area.y0 - b.y0 * sy] { write_real(mut draw, v); draw.push_byte(' ') }
-        draw.push_str("cm /$name Do Q\n")
+        forms.push(form)
+        places.push([sx, 0.0, 0.0, sy, area.x0 - b.x0 * sx, area.y0 - b.y0 * sy])
     }
-    if draw.len() > 0 { d.wrap_content(num, [], draw.view_of())? }
+    if !forms.is_empty() {
+        let names = d.add_resources(num, "XObject", "Bf", forms)?
+        let draw = std.bytes.Bytes.new()
+        for i in 0..forms.len() {
+            draw.push_str("q ")
+            for v in places[i] { write_real(mut draw, v); draw.push_byte(' ') }
+            draw.push_str("cm /${names[i]} Do Q\n")
+        }
+        d.wrap_content(num, [], draw.view_of())?
+    }
     if gone > 0 { if keep.is_empty() { let _ = d.drop_key(num, "Annots") } else { let _ = d.set_key(num, "Annots", .Array(move keep)) } }
     gone
 }

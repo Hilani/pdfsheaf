@@ -186,6 +186,8 @@ priv fn ends_object(word: [u8]) -> bool {
 /// Reads entries up to and including `>>`. The first of two equal keys wins, as in pypdf.
 priv fn read_dict(src: [u8], mut p: u64, depth: u64, refs: bool) -> Dict fails { Error } {
     let d = Dict.new()
+    // The keys so far, once there are too many to look through each time.
+    let known: Set<str> = Set.new()
     while true {
         let key = match move next_token(src, mut p, depth, refs)? {
             .Value(.Name(k)) => k
@@ -198,7 +200,12 @@ priv fn read_dict(src: [u8], mut p: u64, depth: u64, refs: bool) -> Dict fails {
         }
         let before = skip_space(src, p)
         match move next_token(src, mut p, depth, refs)? {
-            .Value(v) => if !d.has(key) { d.items.push(Entry { key: move key, val: move v }) }
+            .Value(v) => {
+                let n = d.items.len()
+                if n == 32 { for e in d.items { let _ = known.insert(e.key.clone()) } }
+                let fresh = if n < 32 { !d.has(key) } else { known.insert(key.clone()) }
+                if fresh { d.items.push(Entry { key: move key, val: move v }) }
+            }
             .DictEnd | .End => break
             .Word { start, end } => {
                 if refs && ends_object(src[start..end]) { p = before; break }

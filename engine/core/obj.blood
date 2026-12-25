@@ -5,7 +5,7 @@ namespace bpypdf
 pub const MAX_DEPTH: u64 = 96
 /// Highest object number accepted (the limit PDF 1.7 Annex C gives for a conforming reader).
 pub const MAX_OBJ_NUM: u64 = 8_388_607
-/// Largest output of one decoded stream.
+/// Largest output of one decoded stream, unless the caller sets `Doc.max_stream`.
 pub const MAX_STREAM: u64 = 268_435_456
 /// Largest total output of all streams decoded while one file is opened.
 pub const MAX_OPEN_DECODE: u64 = 1_073_741_824

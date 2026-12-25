@@ -181,12 +181,12 @@ pub fn Doc.content(d: Doc, num: u32) -> Vec<u8> fails { Error } {
     let .Some(page) = as_dict(d.at(num)) else { return out }
     for part in d.content_parts(page) {
         if d.resolve(part) is .Stream(s) {
-            let got = try { d.decode(s, MAX_STREAM)?.bytes } catch {
+            let got = try { d.decode(s, d.max_stream)?.bytes } catch {
                 Error.Limit(m) => fail Error.Limit(m)
                 _ => continue
             }
             if out.is_empty() { out = move got } else { out.push('\n'); out.push_bytes(got) }
-            if out.len() > MAX_STREAM { fail .Limit("the page content is larger than the limit") }
+            if out.len() > d.max_stream { fail .Limit("the page content is larger than the limit") }
         }
     }
     out
@@ -272,16 +272,33 @@ priv fn Doc.own_resources(mut d: Doc, num: u32, kind: str) -> Dict fails { Error
 
 /// Registers a resource on the page and returns the name it got.
 pub fn Doc.add_resource(mut d: Doc, num: u32, kind: str, prefix: str, target: u32) -> str fails { Error } {
+    d.add_resources(num, kind, prefix, [target])?[0].clone()
+}
+
+/// Registers many resources of one kind at once and returns the name of each.
+pub fn Doc.add_resources(mut d: Doc, num: u32, kind: str, prefix: str, targets: [u32]) -> Vec<str> fails { Error } {
     let res = d.own_resources(num, kind)?
     let sub = if res.get(kind) is .Some(v) && v is .Dict(s) { s.clone() } else { Dict.new() }
-    for e in sub.items { if e.val is .Ref { num, .. } && num == target && e.key.starts_with(prefix) { return e.key.clone() } }
+    let known: Map<u32, str> = Map.new()
+    let taken: Set<str> = Set.with_capacity(sub.len())
+    for e in sub.items {
+        let _ = taken.insert(e.key.clone())
+        if e.val is .Ref { num, .. } && e.key.starts_with(prefix) && !known.contains(num) { known.insert(num, e.key.clone()) }
+    }
+    let out: Vec<str> = Vec.with_capacity(targets.len())
     let n = sub.len()
-    while sub.has("$prefix$n") { n += 1 }
-    let name = "$prefix$n"
-    sub.set(name, Obj.Ref { num: target, gen: 0 })
+    for t in targets {
+        if known.lookup(t) is .Some(name) { out.push(name.clone()); continue }
+        while taken.contains("$prefix$n") { n += 1 }
+        let name = "$prefix$n"
+        n += 1
+        known.insert(t, name.clone())
+        sub.items.push(Entry { key: name.clone(), val: Obj.Ref { num: t, gen: 0 } })
+        out.push(name)
+    }
     res.set(kind, .Dict(move sub))
     let _ = d.set_key(num, "Resources", .Dict(move res))
-    name
+    out
 }
 
 /// Sets the page order. Pages that are not in the list are removed.

@@ -392,31 +392,32 @@ pub struct Attachment { pub name: str, pub num: u32, pub size: i64, pub descript
 /// Embedded files, from the name tree and from file attachment annotations.
 pub fn Doc.attachments(d: Doc) -> Vec<Attachment> {
     let out: Vec<Attachment> = []
+    let seen: Set<u32> = Set.new()
     if d.root() is .Some(root) && d.get_dict(root, "Names") is .Some(names) && names.get("EmbeddedFiles") is .Some(t) {
-        for e in d.name_tree(t) { d.read_file_spec(e.1, text_of(e.0), mut out) }
+        for e in d.name_tree(t) { d.read_file_spec(e.1, text_of(e.0), mut seen, mut out) }
     }
     for p in d.pages {
         let .Some(page) = as_dict(d.at(p)) else { continue }
         let .Array(xs) = d.get(page, "Annots") else { continue }
         for a in xs {
             let .Some(x) = as_dict(d.resolve(a)) else { continue }
-            if d.get_name(x, "Subtype") == "FileAttachment" && x.get("FS") is .Some(fs) { d.read_file_spec(fs, "", mut out) }
+            if d.get_name(x, "Subtype") == "FileAttachment" && x.get("FS") is .Some(fs) { d.read_file_spec(fs, "", mut seen, mut out) }
         }
     }
     out
 }
 
-priv fn Doc.read_file_spec(d: Doc, spec: Obj, key: str, mut out: Vec<Attachment>) {
+priv fn Doc.read_file_spec(d: Doc, spec: Obj, key: str, mut seen: Set<u32>, mut out: Vec<Attachment>) {
     let .Some(x) = as_dict(d.resolve(spec)) else { return }
     let .Some(ef) = d.get_dict(x, "EF") else { return }
     let num = ref_of(ef, "UF") ?? ref_of(ef, "F") ?? return
     let .Stream(file) = d.at(num) else { return }
+    if !seen.insert(num) { return }
     let name = d.get_text(x, "UF")
     if name == "" { name = d.get_text(x, "F") }
     if name == "" { name = key.clone() }
     let size: i64 = -1
     if d.get_dict(file.dict, "Params") is .Some(p) { size = d.get_int(p, "Size") ?? -1 }
-    for a in out { if a.num == num { return } }
     out.push(Attachment { name, num, size, description: d.get_text(x, "Desc") })
 }
 

@@ -275,7 +275,7 @@ priv fn Doc.draw_form(d: Doc, mut t: Reader, mut cache: FontCache, res: Dict, na
     let num = ref_of(all, name) ?? return
     let .Stream(s) = d.at(num) else { return }
     if !is_named(s.dict, "Subtype", "Form") || t.active.contains(num) { return }
-    let src = try { d.decode(s, MAX_STREAM)?.bytes } catch {
+    let src = try { d.decode(s, d.max_stream)?.bytes } catch {
         Error.Limit(m) => fail Error.Limit(m)
         _ => return
     }

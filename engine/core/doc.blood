@@ -28,6 +28,9 @@ pub struct Doc {
     pub id: u64
     /// Goes up with every change, so copies made earlier are not reused.
     pub edits: u64
+    /// Largest output of one decoded stream, and most objects in the file.
+    pub max_stream: u64
+    pub max_objects: u64
     /// What to encrypt with when saving.
     pub lock: Option<Lock>
     pub rnd: Entropy
@@ -59,7 +62,7 @@ pub fn Doc.empty() -> Doc {
     Doc {
         data: [], objs: [], nums: [], gens: [], index: [0], trailer: Dict.new(), version: "1.7", warnings: [],
         encrypted: false, handler: .None, key: [], access: .None, pages: [], moved: false, id: 0,
-        edits: 0, lock: .None, rnd: Entropy.none(), imports: [], closed: Set.new(), folded: Set.new(), nil: .Null, waiting: [],
+        edits: 0, max_stream: MAX_STREAM, max_objects: MAX_OBJ_NUM, lock: .None, rnd: Entropy.none(), imports: [], closed: Set.new(), folded: Set.new(), nil: .Null, waiting: [],
         rebuilt: false, work: 0, budget: 0,
     }
 }
@@ -145,7 +148,7 @@ pub fn Doc.warn(mut d: Doc, msg: str) { if d.warnings.len() < MAX_WARNINGS { d.w
 /// Adds an object under the next free number.
 pub fn Doc.add(mut d: Doc, move o: Obj) -> u32 fails { Error } {
     let num = d.index.len()
-    if num > MAX_OBJ_NUM { fail .Limit("too many objects") }
+    if num > MAX_OBJ_NUM || d.objs.len() >= d.max_objects { fail .Limit("the document has too many objects") }
     d.objs.push(move o)
     d.nums.push(num.to_u32())
     d.gens.push(0)

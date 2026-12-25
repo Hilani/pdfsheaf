@@ -1,0 +1,51 @@
+import { ArgumentError } from "./errors.js";
+
+/**
+ * Reads page ranges the way people write them, and gives page numbers from 0 for the rest of the API.
+ *
+ * People count from 1: `"1-3"` is `[0, 1, 2]`. `last` is the last page, `last-1` the one before, `5-` runs to the end, and `3-1` runs
+ * backwards. Parts are separated by commas.
+ */
+export function pageRange(text: string, pageCount: number): number[] {
+  const out: number[] = [];
+  for (const raw of text.split(",")) {
+    const part = raw.trim().toLowerCase();
+    if (part === "") throw new ArgumentError(`"${text}" has an empty part`);
+    if (part === "all") {
+      for (let i = 0; i < pageCount; i++) out.push(i);
+      continue;
+    }
+    const m = /^(\d+|last(?:-\d+)?)?(\s*-\s*)?(\d+|last(?:-\d+)?)?$/.exec(part);
+    const one = m?.[1];
+    if (!m || (one === undefined && m[3] === undefined) || (m[2] === undefined && m[3] !== undefined)) {
+      throw new ArgumentError(`"${raw.trim()}" is not a page range such as 1-3, 5- or last`);
+    }
+    const page = (word: string): number => {
+      const n = word.startsWith("last") ? pageCount - Number(word.slice(5) || 0) : Number(word);
+      if (n < 1 || n > pageCount) throw new ArgumentError(`there is no page ${word}: the document has ${pageCount} pages`);
+      return n - 1;
+    };
+    const from = one === undefined ? 0 : page(one);
+    const to = m[2] === undefined ? from : m[3] === undefined ? pageCount - 1 : page(m[3]);
+    for (let i = from; from <= to ? i <= to : i >= to; i += from <= to ? 1 : -1) out.push(i);
+  }
+  return out;
+}
+
+/**
+ * Makes a file name out of a name from a PDF: no folders, no control characters, nothing that Windows reserves, at most 150 characters.
+ * Gives `fallback` when nothing is left.
+ */
+export function safeName(name: string, fallback = "file"): string {
+  const base = name.normalize("NFC").split(/[/\\]/).at(-1) ?? "";
+  // Control, format and direction characters can hide what a name really is.
+  let out = base.replace(/[\p{C}<>:"|?*]/gu, "").replace(/^[\s.]+|[\s.]+$/gu, "");
+  if (/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(out)) out = `_${out}`;
+  const letters = [...out];
+  if (letters.length > 150) {
+    const dot = letters.lastIndexOf(".");
+    const tail = dot > letters.length - 12 && dot > 0 ? letters.slice(dot) : [];
+    out = [...letters.slice(0, 150 - tail.length), ...tail].join("");
+  }
+  return out || fallback;
+}
