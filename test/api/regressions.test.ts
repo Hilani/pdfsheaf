@@ -161,6 +161,19 @@ describe("nothing of a removed page comes back", () => {
   });
 });
 
+describe("inline images", () => {
+  it("do not hide the text after them", async () => {
+    const image = "q BI /W 1 /H 1 /BPC 8 /CS /G ID";
+    for (const middle of [" x EI Q", " xEI Q", " x EI(\\351) pop Q", " x EI (\xe9) pop Q", " E EI EI\nQ\n% \xe9\n"]) {
+      const doc = await PDF.open(pdf([
+        "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 99 99]>>", "<</Type/Page/Parent 2 0 R/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>",
+        stream(`${image}${middle} BT /F 9 Tf 9 9 Td (after) Tj ET`), "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+      ]));
+      expect(doc.text(), middle).toBe("after");
+    }
+  });
+});
+
 describe("files with gaps", () => {
   it("get what every page and catalog must have", async () => {
     const doc = await PDF.open(pdf(["<</Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", "<</Type/Page/Parent 2 0 R>>"]));
@@ -215,6 +228,7 @@ describe("what a page draws comes along", () => {
     "by a name with escapes": two(stream("/#41 Do")),
     "in content in two parts": two(stream("/A"), { contents: "[5 0 R 10 0 R]", extra: [stream(" Do")] }),
     "after an inline image": two(stream(`${picture} Q /A Do`)),
+    "after an inline image without a space": two(stream("q BI /W 1 /H 1 /BPC 8 /CS /G ID xEI Q /A Do")),
     "after an inline image and a letter": two(stream(`${picture} (\xe9) pop Q /A Do`)),
     "in content that nobody can unpack": two(stream("/A Do", "/Filter/Nope")),
     "in a drawing without resources": two(stream("/F Do"), { extra: [form("/A Do")] }),
@@ -233,7 +247,7 @@ describe("what a page draws comes along", () => {
       doc.remove(1);
       const left = await opened(doc);
       expect(includes(left, "DRAWN-A")).toBe(true);
-      if (!name.includes("letter") && !name.includes("nobody")) expect(includes(left, "DRAWN-B")).toBe(false);
+      if (!/letter|nobody|without a space/.test(name)) expect(includes(left, "DRAWN-B")).toBe(false);
     });
   }
 });
@@ -290,8 +304,11 @@ describe("a call that fails", () => {
     let lost: Page | undefined;
     expect(() => doc.label("x", { opacity: 0.5, onProgress: () => { [lost] = doc.append(hello()); stop(); } })).toThrow("stop");
     expect(() => doc.label("x", { opacity: 0.5, onProgress: stop })).toThrow("stop");
-    const states = Array.from({ length: 30 }, (_, i) => `/G${i} ${7 + i} 0 R`).join("");
-    doc.append(pages(["x"], "", Array.from({ length: 31 }, () => "<</Type/ExtGState/ca 0/CA 0>>"), `/Resources<</ExtGState<<${states}>>/Font<</F1 3 0 R>>>>`));
+    const states = Array.from({ length: 30 }, (_, i) => `/G${i} ${4 + i} 0 R`).join("");
+    doc.append(pdf([
+      "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>", `<</Type/Page/Parent 2 0 R/Resources<</ExtGState<<${states}>>>>>>`,
+      ...Array.from({ length: 30 }, () => "<</Type/ExtGState/ca 0/CA 0>>"),
+    ]));
     for (let i = 0; i < 9; i++) doc.append(hello(), { pages: 0 });
     expect(lost?.index).toBe(-1);
     doc.label("watermark", { opacity: 0.5, pages: 0 });

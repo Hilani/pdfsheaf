@@ -27,6 +27,13 @@ KNOWN = {
     ("clean", "cropped-rotated-scaled.pdf"): "the icons of attached files are gone, together with the files",
     ("flatten", "cropped-rotated-scaled.pdf"): "PDFium shows no fields in a file without a form; flattened, they are part of the page",
 }
+# Streams that are damaged in the original. pdfsheaf carries them over as they are, and qpdf says so.
+DAMAGED = {
+    "poppler-395-0-fuzzed.pdf": "damaged on purpose",
+    "poppler-742-0-fuzzed.pdf": "damaged on purpose",
+    "UnknownFilter-PageContentStream.pdf": "content with a filter that does not exist",
+    "unreadablemetadata.pdf": "the file ends in the middle of a stream",
+}
 
 
 def draw(doc, i, turn=0):
@@ -134,7 +141,8 @@ def main():
     for item, problems, drawn, _ in check_all(folder, items):
         kinds[item["kind"]] += 1
         pages += drawn
-        if problems and (item["kind"], pathlib.Path(item["source"]).name) in KNOWN:
+        name = pathlib.Path(item["source"]).name
+        if problems and ((item["kind"], name) in KNOWN or name in DAMAGED and all(p.startswith("qpdf") for p in problems)):
             known += 1
         elif problems:
             bad[item["kind"]].append((item["name"], item["source"][-70:], problems))

@@ -34,12 +34,10 @@ pub fn Doc.drop_annots(mut d: Doc, gone: [u32]) {
     let out: Set<u32> = Set.new()
     for p in gone { for a in d.annots_of(p) { if d.is_annot(a) { let _ = out.insert(a) } } }
     // Two pages can list the same annotation. And what an annotation says about its page can be wrong.
-    let held: Set<u32> = Set.new()
     let home: Vec<(u32, u32)> = []
     for p in d.pages {
         for a in d.annots_of(p) {
             let _ = out.remove(a)
-            let _ = held.insert(a)
             if d.is_annot(a) && as_dict(d.at(a)) is .Some(x) && ref_of(x, "P") is .Some(q) && left.contains(q) { home.push((a, p)) }
         }
     }
@@ -47,7 +45,7 @@ pub fn Doc.drop_annots(mut d: Doc, gone: [u32]) {
     let list = if d.form() is .Some(f) && d.get(f, "Fields") is .Array(xs) { xs.clone() } else { [] }
     let kept: Vec<Obj> = []
     let seen: Set<u32> = Set.new()
-    for o in list { if !(o is .Ref { num, .. }) || d.field_stays(num, out, held, left, mut seen, 0) { kept.push(o.clone()) } }
+    for o in list { if !(o is .Ref { num, .. }) || d.field_stays(num, out, left, mut seen, 0) { kept.push(o.clone()) } }
     let fewer = kept.len() < list.len()
     d.edit_form() { mut f =>
         if fewer { f.set("Fields", .Array(kept.clone())) }
@@ -73,20 +71,20 @@ pub fn Doc.edit_form(mut d: Doc, f: (mut Dict) -> ()) {
     if num != 0 { let _ = try d.put(num, .Dict(move form)) } else { let _ = d.set_key(root, "AcroForm", .Dict(move form)) }
 }
 
-/// Takes the places in `out` from field `num`, and those that no page has but that say that they are
-/// on a page in `gone`. `held` are the annotations of the other pages. False when nothing is left.
-priv fn Doc.field_stays(mut d: Doc, num: u32, out: Set<u32>, held: Set<u32>, gone: Set<u32>, mut seen: Set<u32>, depth: u64) -> bool {
+/// Takes the places in `out` from field `num`, and those that say that they are on a page in `gone`.
+/// False when nothing is left of it.
+priv fn Doc.field_stays(mut d: Doc, num: u32, out: Set<u32>, gone: Set<u32>, mut seen: Set<u32>, depth: u64) -> bool {
     if depth > MAX_DEPTH || !seen.insert(num) { return true }
     let kids: Vec<Obj> = []
     if as_dict(d.at(num)) is .Some(x) {
         if d.get(x, "Kids") is .Array(xs) { kids = xs.clone() } else {
             if out.contains(num) { return false }
-            if !held.contains(num) && ref_of(x, "P") is .Some(p) && gone.contains(p) { d.wipe(num); return false }
+            if ref_of(x, "P") is .Some(p) && gone.contains(p) { d.wipe(num); return false }
             return true
         }
     } else { return !out.contains(num) }
     let keep: Vec<bool> = []
-    for k in kids { keep.push(!(k is .Ref { num, .. }) || d.field_stays(num, out, held, gone, mut seen, depth + 1)) }
+    for k in kids { keep.push(!(k is .Ref { num, .. }) || d.field_stays(num, out, gone, mut seen, depth + 1)) }
     let left: u64 = 0
     for k in keep { if k { left += 1 } }
     if left == kids.len() { return true }

@@ -428,9 +428,11 @@ pub fn inline_image_end(src: [u8], from: u64) -> Option<u64> {
 }
 
 /// The first `EI` between white space, after the data starts, that is followed by something that
-/// reads like content. `maybe` becomes the last one that is not.
+/// reads like content. `maybe` becomes the best of the others: the first one that only has no white
+/// space before it, or else the last one that is followed by something strange.
 priv fn find_image_end(src: [u8], from: u64, mut maybe: u64) -> Option<u64> {
     let n = src.len()
+    let loose = false
     let p = from
     // Past the dictionary, to the white space after ID.
     while p + 1 < n && !(src[p] == 'I' && src[p + 1] == 'D' && (p + 2 >= n || is_space(src[p + 2])) && p > 0 && !is_regular(src[p - 1])) { p += 1 }
@@ -439,11 +441,13 @@ priv fn find_image_end(src: [u8], from: u64, mut maybe: u64) -> Option<u64> {
         let hit = std.bytes.find(src, p, n, b"EI")
         if hit >= n { return .None }
         p = hit + 2
-        if hit > 0 && !is_space(src[hit - 1]) || p < n && !is_space(src[p]) { continue }
+        if p < n && is_regular(src[p]) { continue }
+        let apart = hit > 0 && is_space(src[hit - 1])
         let ok = true
         for i in p..std.num.min(p + 12, n) { if src[i] > 126 || src[i] < 32 && !is_space(src[i]) || src[i] == 0 { ok = false; break } }
-        if ok { return .Some(p) }
-        maybe = p
+        if ok && apart { return .Some(p) }
+        if ok && !loose { loose = true; maybe = p }
+        if !ok && apart && !loose { maybe = p }
     }
     .None
 }
