@@ -12,7 +12,8 @@ afterAll(() => rmSync(dir, { recursive: true }));
 
 function run(args: string[], input?: Uint8Array): { code: number | null; out: string; err: string; bytes: Buffer } {
   const r = spawnSync(process.execPath, [cli, ...args], { cwd: dir, ...(input ? { input } : {}) });
-  return { code: r.status, out: r.stdout.toString(), err: r.stderr.toString(), bytes: r.stdout };
+  const slashes = (text: string): string => (process.platform === "win32" ? text.replaceAll("\\", "/") : text);
+  return { code: r.status, out: args.includes("--json") ? r.stdout.toString() : slashes(r.stdout.toString()), err: r.stderr.toString(), bytes: r.stdout };
 }
 const open = (name: string, password?: string): Promise<PDF> => PDF.open(readFileSync(join(dir, name)), password ? { password } : {});
 

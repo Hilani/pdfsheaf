@@ -1,3 +1,5 @@
+<img src="docs/images/banner.png" alt="pdfsheaf: read and edit PDFs in Node.js, browsers and Cloudflare Workers" width="1280">
+
 # pdfsheaf
 
 **Read, search, merge, split, stamp, fill, encrypt and clean PDFs in Node.js, browsers and Cloudflare Workers.**
@@ -45,6 +47,23 @@ npx pdfsheaf merge a.pdf "b.pdf[1-3,last]" -o all.pdf
 npx pdfsheaf text report.pdf --layout
 npx pdfsheaf audit unknown.pdf
 ```
+
+## See it work
+
+The [demo page](demo) searches, merges, labels, fills, cleans and encrypts PDFs in the browser. It has no server to send a file to. Start it with
+`npm ci && npm run build && node tools/build-demo.mjs --serve`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-search-dark.png">
+  <img src="docs/images/demo-search-light.png" alt="The demo page: a contract with every place of the word rent marked in yellow, and the list of hits next to it" width="100%">
+</picture>
+
+It also shows what a file can do besides showing pages, here a hidden program and a link to a stranger's server:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-clean-dark.png">
+  <img src="docs/images/demo-clean-light.png" alt="The Clean tab of the demo page: it lists an embedded file called setup.exe and an unsafe link, with a button to remove them" width="100%">
+</picture>
 
 ## What it does
 

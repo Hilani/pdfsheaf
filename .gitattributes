@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.wasm binary
+*.png binary
+bench/results.json linguist-generated
+test/fixtures.ts linguist-generated
+engine/** linguist-documentation=false

@@ -33,5 +33,5 @@ This lowers the risk. It is not a sandbox, and it is no promise that there are n
 
 - The engine is written in Blood, a pre-alpha language. Its ownership checker still accepts some unsafe programs.
 - Nobody independent has audited the encryption code. Its timing depends on the data, so do not use it where an attacker can measure how long it takes.
-- Opening a file needs a password or key check, but pdfsheaf does not check signatures, and it does not enforce permissions.
+- pdfsheaf does not check digital signatures, and it reports permissions without enforcing them.
 - `clean()` removes active content. It cannot tell whether an image or a font attacks a bug in some viewer.

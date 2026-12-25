@@ -42,6 +42,12 @@ async function run(code: string): Promise<void> {
 }
 
 describe("the documentation", () => {
+  it("shows pictures that exist", () => {
+    const pictures = [...read("README.md").matchAll(/(?:src|srcset)="([^"]+)"/g)].map((m) => m[1] as string);
+    expect(pictures.length).toBeGreaterThan(4);
+    for (const picture of pictures) expect(existsSync(join(root, picture)), picture).toBe(true);
+  });
+
   const examples = [...blocks("docs/api.md"), ...blocks("docs/limits.md"), ...blocks("README.md"), ...blocks("docs/coming-from-pdf-lib.md")]
     .filter(([, code]) => !code.includes("export default") && !code.startsWith("// pdf-lib"));
 

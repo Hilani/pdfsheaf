@@ -33,4 +33,5 @@ jobs:
       - name: The tag and the version must be the same
         run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
       - run: npm run build
+      - run: node tools/npm-readme.mjs "$GITHUB_REF_NAME"
       - run: npm publish
