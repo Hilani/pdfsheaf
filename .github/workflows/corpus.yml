@@ -34,10 +34,15 @@ jobs:
         run: |
           node test/outside/make.mjs build/made 400 test/corpus
           build/venv/bin/python test/outside/check.py build/made build/report.json
+          rm -r build/made
+      - name: Saved, extracted and shortened files, all of them
+        run: |
+          node test/outside/make.mjs build/made 5000 test/corpus --only=plain,extract,remove
+          build/venv/bin/python test/outside/check.py build/made build/report-all.json
       - name: Hostile files
         run: node test/fuzz/hostile.mjs
       - name: An hour of damaged files
         run: node test/fuzz/fuzz.mjs 3600 "$GITHUB_RUN_ID" test/corpus
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: { name: results, path: "build/report.json\nbuild/fuzz" }
+        with: { name: results, path: "build/report*.json\nbuild/fuzz" }

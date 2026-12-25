@@ -213,8 +213,9 @@ priv fn Doc.run(d: Doc, mut t: Reader, mut cache: FontCache, src: [u8], res: Dic
                 let at = name.0
                 if name.1 > name.0 && d.get_dict(res, "ExtGState") is .Some(all) && d.get_dict(all, read_name(src, mut at)) is .Some(g) {
                     if d.get(g, "Font") is .Array(xs) && xs.len() == 2 && xs[0] is .Ref { num, .. } {
-                        t.gs.font = d.load_font(mut t, mut cache, num)?
-                        t.gs.size = as_num(d.resolve(xs[1])) ?? 0.0
+                        let at = d.load_font(mut t, mut cache, num)?
+                        // A font that is not there changes nothing.
+                        if at != 0 { t.gs.font = at; t.gs.size = as_num(d.resolve(xs[1])) ?? 0.0 }
                     }
                 }
             }

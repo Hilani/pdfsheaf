@@ -30,7 +30,7 @@ the same, or lets removed pages stay in the file. The tests must fail each time.
 
 `node test/outside/get-corpus.mjs` downloads @@CORPUS@@ PDFs from @@SOURCES@@ open source projects: papers, manuals, forms, and the odd files that other PDF
 libraries keep as test cases. [corpus.json](../test/outside/corpus.json) says where each one comes from and under which licence. They are not in this
-repository. A [weekly job](../.github/workflows/corpus.yml) repeats the checks on a part of them.
+repository. A [weekly job](../.github/workflows/corpus.yml) repeats all of this.
 
 ### Text
 

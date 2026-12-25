@@ -192,6 +192,15 @@ describe("files with gaps", () => {
     expect(part.fields()[0]?.states).toEqual(["a0", "a20", "Off"]);
   });
 
+  it("read the same after saving, when a graphics state names a font that is not there", async () => {
+    const doc = await PDF.open(pdf([
+      "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 99 99]>>", "<</Type/Page/Parent 2 0 R/Contents 4 0 R/Resources<</ExtGState<</G<</Font[9 0 R 36]>>>>/Font<</F 5 0 R>>>>>>",
+      stream("/F 9 Tf /G gs BT 9 9 Td (text) Tj ET"), "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ]));
+    expect(doc.text()).toBe("text");
+    expect((await again(doc)).text()).toBe("text");
+  });
+
   it("keep the last byte of a stream whose length is stored elsewhere", async () => {
     // A line feed before `endstream`, returns elsewhere. So only the stored length tells whether the last return is data.
     let text = "%PDF-1.7\r\n";
