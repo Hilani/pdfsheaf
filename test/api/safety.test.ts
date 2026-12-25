@@ -120,6 +120,31 @@ describe("limits", () => {
     expect(() => doc.text()).toThrow(expect.objectContaining({ name: "LimitError", limit: "work" }));
   });
 
+  it("give every call a work budget of its own, and one call only one", async () => {
+    const bytes = pages(["a", "b", "c"].map((c) => `${c} `.repeat(60_000)));
+    const start = async (work: number): Promise<PDF> => PDF.open(bytes, { limits: { work } });
+    /** The smallest budget that is enough for one page. */
+    let enough = 1;
+    for (;; enough++) {
+      try {
+        (await start(enough)).text({ pages: 0 });
+        break;
+      } catch (e) {
+        expect(e).toMatchObject({ limit: "work" });
+      }
+    }
+    const doc = await start(enough);
+    for (let i = 0; i < 5; i++) expect(doc.text({ pages: 0 })).toHaveLength(119_999);
+    expect(() => doc.text()).toThrow(expect.objectContaining({ limit: "work" }));
+    // What a callback does is not on the account of the call it interrupts, and does not fill that account up either.
+    const other = await start(enough);
+    expect(() => other.text({ onProgress: () => void other.info() })).toThrow(expect.objectContaining({ limit: "work" }));
+    const third = await start(2 * enough);
+    let seen = 0;
+    third.text({ pages: 0, onProgress: () => void (seen = third.text({ pages: 1 }).length + third.text({ pages: 2 }).length) });
+    expect(seen).toBe(239_998);
+  });
+
   it("count objects", async () => {
     await expect(PDF.open(pages(Array.from({ length: 60 }, () => "x")), { limits: { objects: 100 } })).rejects.toMatchObject({ limit: "content" });
   });

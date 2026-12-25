@@ -30,6 +30,10 @@ describe("characters", () => {
     expect(doc.text()).toBe("Afiα");
   });
 
+  it("may be a byte order mark, even the first one", async () => {
+    expect(await show(["\ufeff", "a", "\ufeffb"])).toBe("\ufeffa\ufeffb");
+  });
+
   it("come from the character table inside a TrueType font", async () => {
     const font = (map: string): string[] => [
       `<</Type/Font/Subtype/Type0/BaseFont/Tiny/Encoding/Identity-H/DescendantFonts[<</Type/Font/Subtype/CIDFontType2/BaseFont/Tiny/DW 500${map}/FontDescriptor 6 0 R/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>>>]>>`,

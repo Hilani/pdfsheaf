@@ -304,6 +304,22 @@ describe("document", () => {
     expect(() => doc.attach("x", 5 as never)).toThrow(ArgumentError);
   });
 
+  it("carries large files in and out whole", async () => {
+    // More than the pieces of 1 MiB in which data goes to the engine and back, and nothing that compresses.
+    let x = 1;
+    const data = Uint8Array.from({ length: 2_700_001 }, () => (x = (x * 48_271) % 2_147_483_647) & 255);
+    const doc = await PDF.open(hello());
+    doc.attach("big.bin", data);
+    const bytes = doc.save();
+    expect(bytes.length).toBeGreaterThan(data.length);
+    const whole = (await PDF.open(bytes)).attachments()[0]?.data();
+    const parts = (await PDF.open(new Blob([bytes]).stream())).attachments()[0]?.data();
+    for (const back of [whole, parts]) {
+      expect(back?.length).toBe(data.length);
+      expect(back?.every((b, i) => b === data[i])).toBe(true);
+    }
+  });
+
   it("fills in forms", async () => {
     const doc = await PDF.open(form());
     doc.fill({ name: "Ada Löwe", agree: true, size: "L", country: "Syria", langs: ["ar", "en"], city: "Aleppo" });

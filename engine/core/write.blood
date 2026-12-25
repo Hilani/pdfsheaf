@@ -116,8 +116,9 @@ pub fn Doc.reachable(d: Doc) -> Vec<u64> {
     while todo.try_pop() is .Some(num) {
         let .Some(i) = d.slot(num) else { continue }
         if mark[i] || d.objs[i] is .Null { continue }
-        // A removed page stays out, whatever still links to it.
-        if d.objs[i] is .Dict(x) && is_named(x, "Type", "Page") && !in_doc.contains(num) { continue }
+        // A removed page stays out, whatever still links to it. In damaged files other things can call
+        // themselves a page.
+        if d.objs[i] is .Dict(x) && is_named(x, "Type", "Page") && (x.has("Contents") || x.has("MediaBox")) && !in_doc.contains(num) { continue }
         mark[i] = true
         collect_refs(d.objs[i], mut todo)
     }

@@ -33,7 +33,7 @@ export function pageRange(text: string, pageCount: number): number[] {
 }
 
 /**
- * Makes a file name out of a name from a PDF: no folders, no control characters, nothing that Windows reserves, at most 150 characters.
+ * Makes a file name out of a name from a PDF: no folders, no control characters, nothing that Windows reserves, at most 200 bytes.
  * Gives `fallback` when nothing is left.
  */
 export function safeName(name: string, fallback = "file"): string {
@@ -41,11 +41,13 @@ export function safeName(name: string, fallback = "file"): string {
   // Control, format and direction characters can hide what a name really is.
   let out = base.replace(/[\p{C}<>:"|?*]/gu, "").replace(/^[\s.]+|[\s.]+$/gu, "");
   if (/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(out)) out = `_${out}`;
-  const letters = [...out];
-  if (letters.length > 150) {
-    const dot = letters.lastIndexOf(".");
-    const tail = dot > letters.length - 12 && dot > 0 ? letters.slice(dot) : [];
-    out = [...letters.slice(0, 150 - tail.length), ...tail].join("");
+  // File systems count bytes, and stop at 255. The end of the name stays, because it says what the file is.
+  const size = (text: string): number => new TextEncoder().encode(text).length;
+  if (size(out) > 200) {
+    const tail = /\.[^.]{1,12}$/u.exec(out)?.[0] ?? "";
+    const letters = [...out.slice(0, out.length - tail.length)].slice(0, 200);
+    while (size(letters.join("") + tail) > 200) letters.pop();
+    out = letters.join("") + tail;
   }
   return out || fallback;
 }

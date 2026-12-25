@@ -1,4 +1,4 @@
-import { InvalidPdfError, LimitError, PDF, ArgumentError, pageRange, safeName, type PdfInput } from "pdfsheaf";
+import { InvalidPdfError, LimitError, PDF, ArgumentError, pageRange, safeName, type PdfInput, type Rect } from "pdfsheaf";
 import { describe, expect, it } from "vitest";
 import { form, hello, hostile, images, marked, pages, pdf, stream } from "../samples.js";
 
@@ -141,11 +141,6 @@ describe("text", () => {
       expect(doc.page(0).words().at(-1)?.angle).toBeCloseTo(rotate === 180 ? 180 : rotate, 1);
     }
   });
-
-  it("survives a byte order mark at the start of a page", async () => {
-    const doc = await PDF.open(pages(["ab"], "", ["<</Length 0>>"]));
-    expect(doc.text()).toBe("ab");
-  });
 });
 
 describe("search", () => {
@@ -185,7 +180,23 @@ describe("structure", () => {
     expect(turned.box()).toEqual({ x0: 10, y0: 20, x1: 110, y1: 220 });
     expect(turned.box("media")).toEqual({ x0: 0, y0: 0, x1: 612, y1: 792 });
     expect(turned.box("art")).toEqual(turned.box("crop"));
+    doc.append(hello(), { pages: 0 });
+    expect(doc.page(3).label).toBe("A-8");
     expect(() => turned.box("x" as never)).toThrow(ArgumentError);
+  });
+
+  it("turns places on the page into places on the screen", async () => {
+    for (const [turn, left, top] of [
+      [0, (r: Rect) => r.x0, (r: Rect) => 792 - r.y1], [90, (r: Rect) => r.y0, (r: Rect) => r.x0],
+      [180, (r: Rect) => 612 - r.x1, (r: Rect) => r.y0], [270, (r: Rect) => 792 - r.y1, (r: Rect) => 612 - r.x1],
+    ] as const) {
+      const page = (await PDF.open(pages(["here"], "", [], `/Rotate ${turn}`))).page(0);
+      const rect = page.words()[0]?.rect as Rect;
+      const view = page.toView(rect, 2);
+      expect(view.left, String(turn)).toBeCloseTo(2 * left(rect));
+      expect(view.top, String(turn)).toBeCloseTo(2 * top(rect));
+      expect(view.width * view.height).toBeCloseTo(4 * (rect.x1 - rect.x0) * (rect.y1 - rect.y0));
+    }
   });
 
   it("reads attachments", async () => {
@@ -258,7 +269,9 @@ describe("safeName", () => {
     expect(safeName("CON.txt")).toBe("_CON.txt");
     expect(safeName(".hidden")).toBe("hidden");
     expect(safeName("", "image")).toBe("image");
-    expect(safeName(`${"x".repeat(300)}.pdf`)).toHaveLength(150);
+    expect(safeName(`${"x".repeat(300)}.pdf`)).toHaveLength(200);
+    expect(new TextEncoder().encode(safeName(`${"合同".repeat(150)}.pdf`)).length).toBeLessThanOrEqual(200);
+    expect(safeName(`${"合同".repeat(150)}.pdf`)).toMatch(/^合同.*\.pdf$/);
     expect(safeName(`${"x".repeat(300)}.pdf`)).toMatch(/\.pdf$/);
     expect(safeName("تقرير.pdf")).toBe("تقرير.pdf");
   });

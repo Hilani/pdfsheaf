@@ -37,6 +37,10 @@ with tempfile.TemporaryDirectory() as folder:
     for name, (method, how, before) in WAYS.items():
         subprocess.run(["qpdf", *before, "--static-id", "--encrypt", "user", "owner", *how, "--", plain, made], check=False, stderr=subprocess.DEVNULL)
         out[name] = {"method": method, "user": "user", "owner": "owner", "data": base64.b64encode(made.read_bytes()).decode()}
+    # Old programs wrote passwords in Latin-1.
+    way = ["--password-mode=hex-bytes", "--encrypt", "e5e4f6", "e9", "128", "--use-aes=y", "--"]
+    subprocess.run(["qpdf", "--allow-weak-crypto", "--static-id", *way, plain, made], check=False, stderr=subprocess.DEVNULL)
+    out["AES-128 with a Latin-1 password"] = {"method": "AES-128", "user": "åäö", "owner": "é", "data": base64.b64encode(made.read_bytes()).decode()}
 
 
 def square(pen):
@@ -79,7 +83,7 @@ def truetype() -> bytes:
 
 fonts = {"cff": base64.b64encode(cff()).decode(), "truetype": base64.b64encode(truetype()).decode()}
 text = "/** Made by tools/make-fixtures.py with qpdf and fontTools. */\n"
-text += f"export const encrypted: Record<string, {{ method: string; user: string; owner: string; data: string }}> = {json.dumps(out, indent=2)};\n"
+text += f"export const encrypted: Record<string, {{ method: string; user: string; owner: string; data: string }}> = {json.dumps(out, indent=2, ensure_ascii=False)};\n"
 text += f"export const fonts = {json.dumps(fonts, indent=2)};\n"
 (ROOT / "test" / "fixtures.ts").write_text(text)
 print(f"{len(out)} files")
