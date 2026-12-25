@@ -11,7 +11,7 @@ GitHub Actions runs these for each push: see [test.yml](../.github/workflows/tes
 
 | What | Command | Result |
 |---|---|---|
-| API, command line, demo page and documentation in Node.js 22 | `npm test -- --project node` | @@NODE@@ |
+| API, command line, demo page and documentation in Node.js 22 | `npm test -- --project node` | 217 tests pass |
 | The same API tests in Chromium and in workerd, the runtime of Cloudflare Workers | `npm test -- --project browser --project workerd` | 154 tests pass in each |
 | The same API tests in Firefox and WebKit | `BROWSERS=firefox,webkit npm test -- --project browser` | 154 tests pass in each |
 | Memory: 10,000 documents opened, changed and dropped in one process | part of `npm test` | no growth |
@@ -77,7 +77,7 @@ saved must open again with the same pages, text, bookmarks and attachments. Afte
 document must be the same to the last byte. @@FUZZ@@
 
 **Built to be heavy.** `node test/fuzz/hostile.mjs` has 24 files that try to use endless time or memory: decompression bombs, circles of
-references, deep nesting, a million keys. With the default limits, each one ended @@HOSTILE_SLOW@@, and none broke a limit.
+references, deep nesting, a million keys. With the default limits, the slowest call took 20 seconds. That is where the default work limit ends it. None got past a limit.
 
 **The limits for ordinary files.** `node test/outside/work.mjs FOLDER` tells how much work real documents need. Of the 2,585 files, none needed more than 1,000 units to open, to read all text or to save. 11 needed more than 300 for the text. The default is 20,000.
 

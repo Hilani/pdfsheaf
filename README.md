@@ -20,7 +20,7 @@ import { PDF } from "pdfsheaf";
 const doc = await PDF.open(await readFile("contract.pdf"));
 
 console.log(doc.pageCount, doc.metadata().title);
-console.log(doc.search("payment terms")); // [{ page: 3, text: "Payment terms", rects: [{ x0, y0, x1, y1 }] }]
+console.log(doc.search("payment terms")); // [{ page: 3, text: "Payment terms", rects: [...] }]
 
 doc.append(await readFile("annex.pdf"), { pages: [0, 1] });
 doc.label((page, i) => `${i + 1} / ${doc.pageCount}`, { position: "bottom-right" });
