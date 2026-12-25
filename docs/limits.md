@@ -67,7 +67,7 @@ Every error is a `PdfError` with a `code`. These are the classes:
 | `EngineError` | `engine` | a bug in pdfsheaf. Please report it | lost |
 | `PdfError` | `load` | the WebAssembly file could not be loaded | – |
 
-When a document is lost, later calls on it fail with the same kind of error. **Other documents do not notice**, because they live in
+A call that ends in an error leaves a usable document exactly as it was before that call. When a document is lost, later calls on it fail with the same kind of error. **Other documents do not notice**, because they live in
 instances of their own.
 
 ## One file, one instance

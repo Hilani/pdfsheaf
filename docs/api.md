@@ -6,11 +6,13 @@ Everything comes from one import:
 import { PDF, init, pageRange, safeName } from "pdfsheaf";
 ```
 
-Three rules hold everywhere:
+Four rules hold everywhere:
 
 - **Only opening is asynchronous.** `PDF.open`, `PDF.create` and `PDF.merge` return promises. Everything else runs at once.
 - **Page numbers count from 0**, as in an array. Only the command line and `pageRange` count from 1.
 - **Boxes are in points** (1/72 inch), from the lower left corner of the page before it is turned: `{ x0, y0, x1, y1 }`.
+- **A call that fails changes nothing.** The document is as it was before the call. Only the limits for memory and work, and a bug in the engine, end the
+  document itself: see [limits.md](limits.md#errors).
 
 Every example here runs in the tests. `bytes` is the content of a PDF file, and `doc` is an open document.
 
@@ -185,7 +187,9 @@ form.fill({ name: "Ada" }, { flatten: true }); // Now part of the page, and nobo
 ```
 
 The names are those of `fields()`. The last part of a name is enough when it is unique. Check boxes take `true` and `false`, radio buttons one of
-their `states`, lists one of their `options`. All names and values are checked before the first field changes.
+their `states`, lists one of their `options`.
+
+Some forms have a second copy of their values in XML (XFA). `fill` removes that copy, because it would now say something else.
 
 `flatten({ annotations: true })` also flattens notes, stamps and highlights.
 

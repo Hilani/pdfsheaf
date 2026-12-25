@@ -196,7 +196,9 @@ describe("streams", () => {
   it("come out of every packing for text", async () => {
     for (const [name, data, dict] of [
       ["LZW", lzw(content, 1), "/Filter/LZWDecode"], ["late LZW", lzw(content, 0), "/Filter/LZWDecode/DecodeParms<</EarlyChange 0>>"],
-      ["ASCII85", ascii85(content), "/Filter/ASCII85Decode"], ["ASCII85 and one more", ascii85(`${content} `), "/Filter/A85"], ["hex", hex(content), "/Filter[/ASCIIHexDecode]"],
+      // The last letter shows the text, whatever the length leaves over.
+      ...["", " ", "  ", "   "].map((space) => [`ASCII85 after "${space}"`, ascii85(space + content.slice(0, content.lastIndexOf("Tj") + 2)), "/Filter/A85"] as const),
+      ["ASCII85", ascii85(content), "/Filter/ASCII85Decode"], ["hex", hex(content), "/Filter[/ASCIIHexDecode]"],
       ["run length", runs(content), "/Filter/RunLengthDecode"], ["two", hex(lzw(content, 1)), "/Filter[/ASCIIHexDecode/LZWDecode]/DecodeParms[null null]"],
     ] as const) {
       const bytes = pdf([

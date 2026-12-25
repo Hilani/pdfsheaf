@@ -403,9 +403,10 @@ describe("flattening", () => {
 
   it("shows every option of a list box, and forgets the XML form", async () => {
     const doc = await PDF.open(one("/FT/Ch/Opt[(red)(green)(blue)]/V(green)/Rect[72 500 300 620]", "/XFA(old value)"));
+    doc.fill({ t: "red" });
+    expect(includes(plain(doc), "old value")).toBe(false);
     doc.fill({ t: "blue" }, { flatten: true });
     expect(doc.text()).toBe("x\nred\ngreen\nblue");
-    expect(includes(await opened(doc), "old value")).toBe(false);
   });
 
   it("leaves out what is not for the screen, and keeps layers", async () => {

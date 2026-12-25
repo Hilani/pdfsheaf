@@ -38,9 +38,15 @@ Most of the changes are of use to bpypdf too, and may go there.
 - Lines from right to left come out in reading order, with numbers and brackets the right way round, and can be found with a search.
 - Words say in which direction they run.
 
+## Changes that fail
+
+- New `core/undo.blood`: between `begin_change` and `end_change`, the engine keeps the old state of every object that changes, and can go back to it.
+
 ## Pages and forms
 
 - New `core/leave.blood`: when a page is removed, its annotations, the places of form fields on it, and its part of the structure tree go too.
+- New `core/uses.blood`: pages often share one list of pictures and drawings. A copy of some pages has only those that these pages draw. After pages are
+  removed, those that only they drew go too.
 - Copied pages bring only the parts of form fields that are on them. Pages that are copied again get fields of their own.
 - Page labels move with their pages, and come along when pages are copied.
 - Copied and stamped pages keep their optional content (layers), so hidden layers stay hidden.
@@ -48,7 +54,9 @@ Most of the changes are of use to bpypdf too, and may go there.
 - Flattening a form first draws the text fields, choice fields and check boxes that have no appearance, and all text fields when the form asks viewers to
   do so. It leaves out annotations that are not for the screen, and keeps their layers.
 - Many fields are filled in with one call. Text that the fonts of a form cannot draw is left to the viewer, not drawn as question marks.
-- `strip` reaches patterns and soft masks, and keeps the marks of layers.
+- List boxes show all their options, with the chosen ones marked. Before, only the chosen ones were drawn.
+- Filling in a form removes its XML copy (XFA), which would keep the old values.
+- `strip` reaches patterns, soft masks and the texts for screen readers, and keeps the marks of layers.
 - Stamps can be transparent.
 - New `core/label.blood`: a line of text on a page in a standard font, and highlights.
 

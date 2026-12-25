@@ -29,12 +29,14 @@ millisecond. This decides most of the other questions:
 
 The price: when two open documents work together (`append`, `stamp`), the source is written out and read again inside the instance of the
 target. That takes a few milliseconds for a normal file. `PDF.merge()` and `append()` with bytes open the source in the target at once, so
-they do not pay it. After such a call the target has parsed data from the source, so they share a fate from then on.
+they do not pay it, and `extract()` and `split()` make the new file inside the source. After such a call the target has parsed data from the source, so they share a fate from then on.
 
 ## Errors and traps
 
 - An error the engine expects, such as a damaged structure, comes back as a code and a message. It becomes a typed error, and the document
-  stays usable.
+  stays usable. While a call changes the document, the engine keeps a copy of every object from before its first change
+  ([undo.blood](../engine/core/undo.blood)). When the call fails half way, these copies go back in. The fuzzer checks that with every operation:
+  after a failed call, the saved file is the same to the last byte.
 - A trap means that the engine stopped in the middle of something. The state of that instance is unknown, so the instance is thrown away.
   The call fails with `LimitError` or `EngineError`, and so does every later call on that document. Other documents do not notice.
 
