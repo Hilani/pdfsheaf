@@ -27,6 +27,9 @@ Most of the changes are of use to bpypdf too, and may go there.
 - The engine remembers which pages were removed. Before, it left out every page object that was not in the page tree.
 - A file can be without pages. Then other page objects in it are not taken for its pages.
 
+- A cross-reference table that begins at 1 with the entry of object 0 is read as beginning at 0.
+- An inline image whose end is not clear no longer hides the rest of the page.
+
 ## Text
 
 - New `core/glyphs.blood`. It reads the encoding inside CFF fonts, reads the `cmap` table of TrueType fonts backwards, and turns Latin ligatures

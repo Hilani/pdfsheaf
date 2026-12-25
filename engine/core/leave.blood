@@ -19,6 +19,13 @@ priv fn Doc.is_annot(d: Doc, num: u32) -> bool {
     kind == "" || kind == "Annot"
 }
 
+/// Makes the annotations of a page say that they are on it, when they say something else.
+pub fn Doc.settle_annots(mut d: Doc, page: u32) {
+    for a in d.annots_of(page) {
+        if d.is_annot(a) && as_dict(d.at(a)) is .Some(x) && x.has("P") && ref_of(x, "P") != Option<u32>.Some(page) { let _ = d.set_key(a, "P", Obj.Ref { num: page, gen: 0 }) }
+    }
+}
+
 /// Empties the annotations of the pages in `gone`, which are no longer in `d.pages`, and takes the
 /// fields out of the form that had no other place.
 pub fn Doc.drop_annots(mut d: Doc, gone: [u32]) {
@@ -26,12 +33,21 @@ pub fn Doc.drop_annots(mut d: Doc, gone: [u32]) {
     for p in gone { let _ = left.insert(p) }
     let out: Set<u32> = Set.new()
     for p in gone { for a in d.annots_of(p) { if d.is_annot(a) { let _ = out.insert(a) } } }
-    // Two pages can list the same annotation.
-    if !out.is_empty() { for p in d.pages { for a in d.annots_of(p) { let _ = out.remove(a) } } }
+    // Two pages can list the same annotation. And what an annotation says about its page can be wrong.
+    let held: Set<u32> = Set.new()
+    let home: Vec<(u32, u32)> = []
+    for p in d.pages {
+        for a in d.annots_of(p) {
+            let _ = out.remove(a)
+            let _ = held.insert(a)
+            if d.is_annot(a) && as_dict(d.at(a)) is .Some(x) && ref_of(x, "P") is .Some(q) && left.contains(q) { home.push((a, p)) }
+        }
+    }
+    for x in home { let _ = d.set_key(x.0, "P", Obj.Ref { num: x.1, gen: 0 }) }
     let list = if d.form() is .Some(f) && d.get(f, "Fields") is .Array(xs) { xs.clone() } else { [] }
     let kept: Vec<Obj> = []
     let seen: Set<u32> = Set.new()
-    for o in list { if !(o is .Ref { num, .. }) || d.field_stays(num, out, left, mut seen, 0) { kept.push(o.clone()) } }
+    for o in list { if !(o is .Ref { num, .. }) || d.field_stays(num, out, held, left, mut seen, 0) { kept.push(o.clone()) } }
     let fewer = kept.len() < list.len()
     d.edit_form() { mut f =>
         if fewer { f.set("Fields", .Array(kept.clone())) }
@@ -57,20 +73,20 @@ pub fn Doc.edit_form(mut d: Doc, f: (mut Dict) -> ()) {
     if num != 0 { let _ = try d.put(num, .Dict(move form)) } else { let _ = d.set_key(root, "AcroForm", .Dict(move form)) }
 }
 
-/// Takes the places in `out` from field `num`, and those that say that they are on a page in `gone`.
-/// False when nothing is left of it.
-priv fn Doc.field_stays(mut d: Doc, num: u32, out: Set<u32>, gone: Set<u32>, mut seen: Set<u32>, depth: u64) -> bool {
+/// Takes the places in `out` from field `num`, and those that no page has but that say that they are
+/// on a page in `gone`. `held` are the annotations of the other pages. False when nothing is left.
+priv fn Doc.field_stays(mut d: Doc, num: u32, out: Set<u32>, held: Set<u32>, gone: Set<u32>, mut seen: Set<u32>, depth: u64) -> bool {
     if depth > MAX_DEPTH || !seen.insert(num) { return true }
     let kids: Vec<Obj> = []
     if as_dict(d.at(num)) is .Some(x) {
         if d.get(x, "Kids") is .Array(xs) { kids = xs.clone() } else {
             if out.contains(num) { return false }
-            if ref_of(x, "P") is .Some(p) && gone.contains(p) { d.wipe(num); return false }
+            if !held.contains(num) && ref_of(x, "P") is .Some(p) && gone.contains(p) { d.wipe(num); return false }
             return true
         }
     } else { return !out.contains(num) }
     let keep: Vec<bool> = []
-    for k in kids { keep.push(!(k is .Ref { num, .. }) || d.field_stays(num, out, gone, mut seen, depth + 1)) }
+    for k in kids { keep.push(!(k is .Ref { num, .. }) || d.field_stays(num, out, held, gone, mut seen, depth + 1)) }
     let left: u64 = 0
     for k in keep { if k { left += 1 } }
     if left == kids.len() { return true }
@@ -165,7 +181,8 @@ priv fn Doc.trim_dict(mut d: Doc, mut t: Trim, move x: Dict, above: u32, depth: 
         let had = kids.len()
         let left: Vec<Obj> = []
         for k in move kids { if move d.trim_node(mut t, move k, page, depth + 1) is .Some(v) { left.push(move v) } }
-        if had > 0 && left.is_empty() { return .None }
+        // What is too deep to follow goes, and with `cut` all that has nothing left below it.
+        if had > 0 && left.is_empty() && t.cut { return .None }
         if left.len() < had { y.set("K", .Array(move left)) }
     }
     if t.lost {

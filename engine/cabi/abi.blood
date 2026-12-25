@@ -213,7 +213,11 @@ pub fn c_begin_change(h: u64) -> i64 { with(h) { mut s => try { s.doc.need_open(
 
 /// Keeps the changes since then (1), or takes them all back (0).
 @export("bpdf_end_change")
-pub fn c_end_change(h: u64, keep: u32) -> i64 { with(h) { mut s => { s.doc.end_change(keep != 0); .Ok([]) } } }
+pub fn c_end_change(h: u64, keep: u32) -> i64 { with(h) { mut s => {
+    s.doc.end_change(keep != 0)
+    if keep == 0 { s.labels.clear() }
+    .Ok([])
+} } }
 
 // ---- Pages -----------------------------------------------------------------------------------
 

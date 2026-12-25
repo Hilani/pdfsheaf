@@ -653,8 +653,11 @@ export class PDF {
   /** A change that is either done or not: see `Core.atomic`. */
   #change<T>(change: () => T): T {
     return this.#core.atomic(change, () => {
-      // New objects can get the numbers of the pages that are gone again.
-      for (const num of this.#made.keys()) if (this.#core.indexOf(num) < 0) this.#made.delete(num);
+      for (const [num, page] of this.#made) {
+        if (this.#core.indexOf(num) >= 0) continue;
+        page._end();
+        this.#made.delete(num);
+      }
     });
   }
 
@@ -720,7 +723,7 @@ if (!Symbol.dispose) Object.defineProperty(PDF.prototype, Symbol.for("Symbol.dis
 /** One page of a document. It stays the same page when others are added, moved or removed. */
 export class Page {
   readonly #core: Core;
-  readonly #num: number;
+  #num: number;
   /** The document it belongs to. */
   readonly document: PDF;
 
@@ -729,6 +732,11 @@ export class Page {
     this.document = document;
     this.#core = core;
     this.#num = num;
+  }
+
+  /** @internal For a page of a call that failed. Another object can get its number. */
+  _end(): void {
+    this.#num = 0;
   }
 
   /** Page number from 0, or -1 after the page was removed. */

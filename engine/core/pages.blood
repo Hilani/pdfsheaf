@@ -209,7 +209,7 @@ pub fn Doc.sync_pages(mut d: Doc) fails { Error } {
 // ---- Content ---------------------------------------------------------------------------------
 
 /// The page's content streams as a list of references or null.
-priv fn Doc.content_parts(d: Doc, page: Dict) -> Vec<Obj> {
+pub fn Doc.content_parts(d: Doc, page: Dict) -> Vec<Obj> {
     let .Some(c) = page.get("Contents") else { return [] }
     match d.resolve(c) {
         .Array(xs) => xs.clone()

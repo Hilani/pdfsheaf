@@ -346,8 +346,13 @@ pub fn Doc.sanitize(mut d: Doc, what: u32) -> Vec<Removed> fails { Error } {
     }
     d.edits += 1
     d.imports.clear()
+    counts.retain { c => c.kind != ONLY_LINK }
     counts
 }
+
+/// Counts references to what goes as a whole. That is counted already, but the object with the
+/// reference changes too.
+priv const ONLY_LINK: str = ""
 
 priv fn tally(mut counts: Vec<Removed>, kind: str, n: u64) {
     for i in 0..counts.len() { if counts[i].kind == kind { counts[i].count += n; return } }
@@ -362,7 +367,10 @@ priv fn total(counts: Vec<Removed>) -> u64 {
 
 priv fn Doc.is_bad(d: Doc, o: Obj, bad: Vec<bool>, what: u32, mut counts: Vec<Removed>) -> bool {
     match o {
-        .Ref { num, .. } => num.to_u64() < bad.len() && bad[num.to_u64()]
+        .Ref { num, .. } => {
+            if num.to_u64() < bad.len() && bad[num.to_u64()] { tally(mut counts, ONLY_LINK, 1); return true }
+            false
+        }
         .Dict(x) => {
             if d.risk(x) is .Some(r) && (r.2 & what) != 0 { tally(mut counts, r.1, 1); return true }
             false

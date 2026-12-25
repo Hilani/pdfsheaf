@@ -47,6 +47,9 @@ pub struct LabelCache { priv fonts: Map<u64, u32>, priv states: Map<i64, u32> }
 
 pub fn LabelCache.new() -> LabelCache { LabelCache { fonts: Map.new(), states: Map.new() } }
 
+/// Forgets everything. The numbers can belong to other objects now.
+pub fn LabelCache.clear(mut c: LabelCache) { c.fonts.clear(); c.states.clear() }
+
 /// The object under `key`, when it is still the kind that was put there.
 priv fn Doc.still(d: Doc, num: Option<u32>, key: str, want: str) -> Option<u32> {
     let n = num ?? return .None

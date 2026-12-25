@@ -66,6 +66,15 @@ describe("open", () => {
     expect(doc.pageCount).toBe(3);
     expect(doc.info().warnings.length).toBeGreaterThan(0);
   });
+
+  it("reads a cross-reference table that begins one too late", async () => {
+    const text = new TextDecoder("latin1").decode(hello());
+    const wrong = text.replace(/xref\n0 /, "xref\n1 ");
+    expect(wrong).not.toBe(text);
+    const doc = await PDF.open(Uint8Array.from(wrong, (c) => c.charCodeAt(0)));
+    expect(doc.info().warnings).toEqual([]);
+    expect(doc.text()).toBe((await PDF.open(hello())).text());
+  });
 });
 
 describe("info and metadata", () => {

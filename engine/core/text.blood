@@ -81,6 +81,22 @@ pub fn Doc.page_text(d: Doc, num: u32, mut cache: FontCache) -> PageText fails {
     out
 }
 
+/// The text that the content of a form XObject shows, or nothing when it cannot be read.
+pub fn Doc.form_text(d: Doc, num: u32) -> Option<str> {
+    let .Stream(s) = d.at(num) else { return .None }
+    let src = try { d.decode(s, d.max_stream)?.bytes } catch { _ => return .None }
+    let none = Dict.new()
+    let gs = State { ctm: Mat.id(), size: 0.0, spacing: 0.0, word: 0.0, stretch: 1.0, leading: 0.0, rise: 0.0, font: 0 }
+    let t = Reader {
+        out: PageText { glyphs: [], pool: [] }, gs, stack: [], tm: Mat.id(), line: Mat.id(), ops: 0, bytes: 0, active: [], marks: [], known: Map.new(),
+    }
+    let cache = FontCache.new()
+    let done = try d.run(mut t, mut cache, src, d.get_dict(s.dict, "Resources") ?? none, 0)
+    if done is .Err(_) { return .None }
+    let Reader { out, .. } = move t
+    .Some(out.plain())
+}
+
 @inline
 priv fn arg(nums: [f64], count: u64, back: u64) -> f64 { if back > count { 0.0 } else { nums[(count - back) & 7] } }
 

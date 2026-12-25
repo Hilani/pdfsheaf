@@ -1,10 +1,14 @@
-/** Changes real PDFs in every way the API knows and saves the results for check.py. `node make.mjs OUT COUNT FOLDER...` */
+/**
+ * Changes real PDFs in every way the API knows and saves the results for check.py. `node make.mjs OUT COUNT FOLDER... [--only=plain,extract]`
+ */
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { PDF } from "../../dist/node.js";
 
-const [out, count, ...folders] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const [out, count, ...folders] = args.filter((a) => !a.startsWith("--"));
+const only = args.find((a) => a.startsWith("--only="))?.slice(7).split(",");
 mkdirSync(out, { recursive: true });
 const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : e.isFile() && /\.pdf$/i.test(e.name) ? [join(dir, e.name)] : []));
 // Ordered by the digest of the name: always the same files, from every folder.
@@ -30,29 +34,33 @@ for (const [id, source] of all) {
     const pages = doc.pageCount;
     if (pages === 0) continue;
     const same = { source, pages: Array.from({ length: pages }, (_, i) => i) };
-    save(`${base}-plain.pdf`, doc, { ...same, kind: "plain", save: { compact: false } });
-    save(`${base}-compact.pdf`, doc, { ...same, kind: "compact" });
-    save(`${base}-dedupe.pdf`, doc, { ...same, kind: "dedupe", save: { dedupe: true } });
     const picked = [pages - 1, 0].slice(0, pages);
-    save(`${base}-extract.pdf`, doc.extract(picked), { source, pages: picked, kind: "extract" });
-    const locked = await open();
-    locked.encrypt({ userPassword: "sesam öppna", ownerPassword: "x" });
-    save(`${base}-encrypt.pdf`, locked, { ...same, kind: "encrypt", password: "sesam öppna" });
-    const clean = await open();
-    clean.clean();
-    save(`${base}-clean.pdf`, clean, { ...same, kind: "clean" });
-    const turned = await open();
-    turned.rotate(90);
-    save(`${base}-rotate.pdf`, turned, { ...same, kind: "rotate", turn: 90 });
-    const merged = await PDF.merge([logo, bytes, logo]);
-    save(`${base}-merge.pdf`, merged, { source, pages: [null, ...same.pages, null], kind: "merge" });
-    const marked = await open();
-    marked.label("Checked {}", { position: "bottom-left", margin: 10, size: 9 });
-    marked.stamp(logo, { position: "top-right", margin: 5, scale: 0.5, opacity: 0.6 });
-    save(`${base}-mark.pdf`, marked, { ...same, kind: "mark" });
-    const flat = await open();
-    flat.flatten();
-    save(`${base}-flatten.pdf`, flat, { ...same, kind: "flatten" });
+    const changed = async (change) => {
+      const copy = await open();
+      change(copy);
+      return copy;
+    };
+    const kinds = {
+      plain: () => [doc, { ...same, save: { compact: false } }],
+      compact: () => [doc, same],
+      dedupe: () => [doc, { ...same, save: { dedupe: true } }],
+      extract: () => [doc.extract(picked), { source, pages: picked }],
+      remove: async () => pages > 1 && [await changed((d) => d.remove(pages - 1)), { source, pages: same.pages.slice(0, -1) }],
+      encrypt: async () => [await changed((d) => d.encrypt({ userPassword: "sesam öppna", ownerPassword: "x" })), { ...same, password: "sesam öppna" }],
+      clean: async () => [await changed((d) => d.clean()), same],
+      rotate: async () => [await changed((d) => d.rotate(90)), { ...same, turn: 90 }],
+      merge: async () => [await PDF.merge([logo, bytes, logo]), { source, pages: [null, ...same.pages, null] }],
+      mark: async () => [await changed((d) => {
+        d.label("Checked {}", { position: "bottom-left", margin: 10, size: 9 });
+        d.stamp(logo, { position: "top-right", margin: 5, scale: 0.5, opacity: 0.6 });
+      }), same],
+      flatten: async () => [await changed((d) => d.flatten()), same],
+    };
+    for (const [kind, make] of Object.entries(kinds)) {
+      if (only && !only.includes(kind)) continue;
+      const made = await make();
+      if (made) save(`${base}-${kind}.pdf`, made[0], { ...made[1], kind });
+    }
   } catch (e) {
     if (!e.code || e.code === "engine") throw e;
     skipped[e.code] = (skipped[e.code] ?? 0) + 1;

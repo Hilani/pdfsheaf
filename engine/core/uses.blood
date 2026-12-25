@@ -1,84 +1,192 @@
-/// Which pictures and drawings a page really uses. Pages often share one list of them, and then each
+/// Which drawings and patterns a page really uses. Pages often share one list of them, and then each
 /// page seems to use those of all the others.
 namespace bpypdf
 
-/// The names of the XObjects that the content of page `num` draws, or nothing when it cannot be told.
-priv fn Doc.drawn(d: Doc, num: u32) -> Option<Set<str>> {
-    let page = as_dict(d.at(num)) ?? return .None
-    let res = d.get_dict(page, "Resources") ?? return .None
-    // The glyphs of a Type 3 font without resources of its own use those of the page.
-    if d.get_dict(res, "Font") is .Some(fonts) {
-        for f in fonts.items { if as_dict(d.resolve(f.val)) is .Some(x) && d.get_name(x, "Subtype") == "Type3" && !x.has("Resources") { return .None } }
-    }
-    let names: Set<str> = Set.new()
-    let left: u64 = MAX_CONTENT / 8
-    let code = try { d.content(num)? } catch { _ => return .None }
-    if d.names_in(code, res, mut names, mut left, 0) { .Some(names) } else { .None }
+/// What the content of one stream uses.
+priv struct Shows {
+    /// Names of drawings and patterns that its own resources do not have. Then those of the page count.
+    draws: Vec<str>
+    paints: Vec<str>
+    /// Other streams that can be shown along with it. True for a glyph, which has no resources itself.
+    next: Vec<(u32, bool)>
+    /// False when it cannot be read to the end.
+    clear: bool
 }
 
-/// Adds the names that some content draws. False when it cannot be read to the end.
-priv fn Doc.names_in(d: Doc, src: [u8], res: Dict, mut names: Set<str>, mut left: u64, depth: u64) -> bool {
-    if depth > MAX_DEPTH / 8 || src.len() > left { return false }
-    left -= src.len()
-    let none = Dict.new()
-    let objects = d.get_dict(res, "XObject") ?? none
-    let p: u64 = 0
-    let name = ""
-    while true {
-        let tok = try { next_token(src, mut p, 0, false)? } catch { _ => return false }
-        match move tok {
-            .End => return true
-            .Value(v) => if move v is .Name(n) { name = n.clone() }
-            .Word { start, end } => {
-                if std.bytes.eq(src[start..end], b"BI") { p = skip_inline_image(src, p) }
-                if std.bytes.eq(src[start..end], b"Do") && names.insert(name.clone()) {
-                    // A drawing without resources of its own uses those of the page.
-                    if objects.get(name) is .Some(o) && d.resolve(o) is .Stream(s) && d.get_name(s.dict, "Subtype") != "Image" && !s.dict.has("Resources") {
-                        let inner = try { d.decode(s, d.max_stream)?.bytes } catch { _ => return false }
-                        if !d.names_in(inner, res, mut names, mut left, depth + 1) { return false }
-                    }
-                }
-            }
-            _ => {}
+/// What was found out so far, for a call that looks at many pages.
+pub struct Uses { priv looks: Map<u32, Shows>, priv left: u64 }
+
+pub fn Uses.new() -> Uses { Uses { looks: Map.new(), left: MAX_CONTENT } }
+
+/// Pays for looking at `n` bytes. False when there was too much to look at.
+priv fn Uses.pay(mut u: Uses, n: u64) -> bool {
+    if n > u.left { u.left = 0; return false }
+    u.left -= n
+    true
+}
+
+/// The streams that resources can show without a name in the content: soft masks and glyphs.
+priv fn Doc.silent(d: Doc, mut u: Uses, res: Dict, mut next: Vec<(u32, bool)>) -> bool {
+    if d.get_dict(res, "ExtGState") is .Some(states) {
+        if !u.pay(states.len() * 16) { return false }
+        for e in states.items {
+            if as_dict(d.resolve(e.val)) is .Some(x) && d.get_dict(x, "SMask") is .Some(mask) && ref_of(mask, "G") is .Some(n) { next.push((n, false)) }
+        }
+    }
+    if d.get_dict(res, "Font") is .Some(fonts) {
+        if !u.pay(fonts.len() * 16) { return false }
+        for e in fonts.items {
+            let x = as_dict(d.resolve(e.val)) ?? continue
+            if d.get_name(x, "Subtype") != "Type3" { continue }
+            let glyphs = d.get_dict(x, "CharProcs") ?? continue
+            if !u.pay(glyphs.len() * 16) { return false }
+            for g in glyphs.items { if g.val is .Ref { num, .. } { next.push((num, true)) } }
         }
     }
     true
 }
 
-/// The resources of page `num` without the XObjects that it does not draw, or nothing when it draws
-/// them all. With `among`, only those with these numbers are left out.
-pub fn Doc.lean_resources(d: Doc, num: u32, among: Option<Set<u32>>) -> Option<Dict> {
-    let page = as_dict(d.at(num)) ?? return .None
-    let res = d.get_dict(page, "Resources") ?? return .None
-    let all = d.get_dict(res, "XObject") ?? return .None
-    if all.len() == 0 { return .None }
-    if among is .Some(some) {
-        let any = false
-        for e in all.items { if e.val is .Ref { num, .. } && some.contains(num) { any = true; break } }
-        if !any { return .None }
+/// Reads content that has the resources `own`.
+priv fn Doc.look_at(d: Doc, mut u: Uses, src: [u8], own: Dict) -> Shows {
+    let out = Shows { draws: [], paints: [], next: [], clear: false }
+    if !u.pay(src.len()) || !d.silent(mut u, own, mut out.next) { return out }
+    let none = Dict.new()
+    let drawings = d.get_dict(own, "XObject") ?? none
+    let patterns = d.get_dict(own, "Pattern") ?? none
+    let seen: Set<str> = Set.new()
+    let p: u64 = 0
+    let name = ""
+    while true {
+        let tok = try { next_token(src, mut p, 0, false)? } catch { _ => return out }
+        match move tok {
+            .End => break
+            .Value(v) => if move v is .Name(n) { name = n.clone() }
+            .Word { start, end } => {
+                let op = src[start..end]
+                if std.bytes.eq(op, b"BI") { p = inline_image_end(src, p) ?? return out }
+                let draws = std.bytes.eq(op, b"Do")
+                if name != "" && (draws || std.bytes.eq(op, b"scn") || std.bytes.eq(op, b"SCN")) && seen.insert("${if draws { "D" } else { "P" }}$name") {
+                    let mine = if draws { drawings } else { patterns }
+                    if mine.get(name) is .Some(o) { if o is .Ref { num, .. } { out.next.push((num, false)) } }
+                    else if draws { out.draws.push(name) } else { out.paints.push(name) }
+                }
+                name = ""
+            }
+            _ => {}
+        }
     }
-    let names = d.drawn(num) ?? return .None
-    let kept = Dict.new()
-    for e in all.items {
-        let idle = !names.contains(e.key) && !(among is .Some(some) && !(e.val is .Ref { num, .. } && some.contains(num)))
-        if !idle { kept.items.push(Entry { key: e.key.clone(), val: e.val.clone() }) }
-    }
-    if kept.len() == all.len() { return .None }
-    let out: Dict = res.to_owned()
-    out.set("XObject", .Dict(move kept))
-    .Some(move out)
+    out.clear = true
+    out
 }
 
-/// Takes the XObjects of removed pages out of the lists that other pages share with them.
+/// What the stream under a number uses.
+priv fn Doc.look(d: Doc, mut u: Uses, num: u32, glyph: bool) -> Shows {
+    let blank = Shows { draws: [], paints: [], next: [], clear: true }
+    let .Stream(s) = d.at(num) else { return blank }
+    if d.get_name(s.dict, "Subtype") == "Image" { return blank }
+    let code = try { d.decode(s, d.max_stream)?.bytes } catch { _ => return Shows { draws: [], paints: [], next: [], clear: false } }
+    let none = Dict.new()
+    if glyph { return d.look_at(mut u, code, none) }
+    d.look_at(mut u, code, d.get_dict(s.dict, "Resources") ?? none)
+}
+
+/// The names of the drawings and of the patterns in the resources of page `num` that the page shows,
+/// or nothing when it cannot be told.
+priv fn Doc.shown(d: Doc, mut u: Uses, num: u32) -> Option<(Set<str>, Set<str>)> {
+    let page = as_dict(d.at(num)) ?? return .None
+    let res = d.get_dict(page, "Resources") ?? return .None
+    let code: Vec<u8> = []
+    for part in d.content_parts(page) {
+        if d.resolve(part) is .Stream(s) {
+            code.push_bytes(try { d.decode(s, d.max_stream)?.bytes } catch { _ => return .None })
+            code.push('\n')
+            if code.len() > d.max_stream { return .None }
+        }
+    }
+    let none = Dict.new()
+    let look = d.look_at(mut u, code, none)
+    let todo: Vec<(u32, bool)> = []
+    if !d.silent(mut u, res, mut todo) { return .None }
+    if d.get(page, "Annots") is .Array(xs) {
+        if !u.pay(xs.len() * 16) { return .None }
+        for a in xs {
+            let x = as_dict(d.resolve(a)) ?? continue
+            let looks = d.get_dict(x, "AP") ?? continue
+            for e in looks.items {
+                match d.resolve(e.val) {
+                    .Stream(_) => if e.val is .Ref { num, .. } { todo.push((num, false)) }
+                    .Dict(states) => {
+                        if !u.pay(states.len() * 16) { return .None }
+                        for s in states.items { if s.val is .Ref { num, .. } { todo.push((num, false)) } }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let drawings = d.get_dict(res, "XObject") ?? none
+    let patterns = d.get_dict(res, "Pattern") ?? none
+    let draws: Set<str> = Set.new()
+    let paints: Set<str> = Set.new()
+    let seen: Set<u32> = Set.new()
+    while true {
+        if !look.clear { return .None }
+        for n in look.draws { if draws.insert(n.clone()) && drawings.get(n) is .Some(o) && o is .Ref { num, .. } { todo.push((num, false)) } }
+        for n in look.paints { if paints.insert(n.clone()) && patterns.get(n) is .Some(o) && o is .Ref { num, .. } { todo.push((num, false)) } }
+        for x in look.next { todo.push(x) }
+        let found: Option<(u32, bool)> = .None
+        while todo.try_pop() is .Some(x) { if seen.insert(x.0) { found = .Some(x); break } }
+        let next = found ?? break
+        if !u.pay(16) { return .None }
+        if u.looks.contains(next.0) { look = u.looks.lookup(next.0) ?? break } else {
+            look = d.look(mut u, next.0, next.1)
+            u.looks.insert(next.0, look.clone())
+        }
+    }
+    .Some((draws, paints))
+}
+
+/// The resources of page `num` without the drawings and patterns that it does not show, or nothing
+/// when they are all needed. With `among`, only those with these numbers are left out.
+pub fn Doc.lean_resources(d: Doc, mut u: Uses, num: u32, among: Option<Set<u32>>) -> Option<Dict> {
+    let page = as_dict(d.at(num)) ?? return .None
+    let res = d.get_dict(page, "Resources") ?? return .None
+    let any = false
+    for key in ["XObject", "Pattern"] {
+        let all = d.get_dict(res, key) ?? continue
+        if !u.pay(all.len()) { return .None }
+        for e in all.items { if !(among is .Some(some)) || e.val is .Ref { num, .. } && some.contains(num) { any = true; break } }
+    }
+    if !any { return .None }
+    let (draws, paints) = d.shown(mut u, num) ?? return .None
+    let out: Dict = res.to_owned()
+    let fewer = false
+    for key in ["XObject", "Pattern"] {
+        let all = d.get_dict(res, key) ?? continue
+        let kept = Dict.new()
+        for e in all.items {
+            let needed = if key == "XObject" { draws.contains(e.key) } else { paints.contains(e.key) }
+            let idle = !needed && !(among is .Some(some) && !(e.val is .Ref { num, .. } && some.contains(num)))
+            if !idle { kept.items.push(Entry { key: e.key.clone(), val: e.val.clone() }) }
+        }
+        if kept.len() < all.len() { fewer = true; out.set(key, .Dict(move kept)) }
+    }
+    if fewer { .Some(move out) } else { .None }
+}
+
+/// Takes the drawings and patterns of removed pages out of the lists that other pages share with them.
 pub fn Doc.trim_resources(mut d: Doc) {
     let theirs: Set<u32> = Set.new()
     for p in d.gone.items() {
-        if as_dict(d.at(p)) is .Some(page) && d.get_dict(page, "Resources") is .Some(res) && d.get_dict(res, "XObject") is .Some(all) {
-            for e in all.items { if e.val is .Ref { num, .. } { let _ = theirs.insert(num) } }
+        if as_dict(d.at(p)) is .Some(page) && d.get_dict(page, "Resources") is .Some(res) {
+            for key in ["XObject", "Pattern"] {
+                if d.get_dict(res, key) is .Some(all) { for e in all.items { if e.val is .Ref { num, .. } { let _ = theirs.insert(num) } } }
+            }
         }
     }
     if theirs.is_empty() { return }
     let some = Option.Some(move theirs)
+    let u = Uses.new()
     let list = d.pages.clone()
-    for p in list { if move d.lean_resources(p, some) is .Some(res) { let _ = d.set_key(p, "Resources", .Dict(move res)) } }
+    for p in list { if move d.lean_resources(mut u, p, some) is .Some(res) { let _ = d.set_key(p, "Resources", .Dict(move res)) } }
 }

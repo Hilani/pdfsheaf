@@ -389,11 +389,19 @@ priv fn Doc.draw_value(mut d: Doc, f: Field, widget: u32, value: str) fails { Er
     if is_list {
         for line in value.split("\n") { let _ = chosen.insert(line.clone()) }
         let from = if d.inherited(widget, "TI") is .Some(v) { std.num.clamp(as_int(v) ?? 0, 0, f.options.len().to_i64()).to_u64() } else { 0 }
+        // Nobody can scroll a page, so the first chosen option must be in view.
+        let rows = std.num.max((h - 4.0) / ((if look.size > 0.0 { look.size } else { 10.0 }) * 1.15), 1.0).to_u64()
+        let picks: Vec<u64> = [i for i in 0..f.options.len() if chosen.contains(f.options[i].label)]
+        if !picks.is_empty() && (picks[0] < from || picks[0] >= from + rows) { from = picks[0] }
+        let all_seen = picks.is_empty() || picks[picks.len() - 1] < from + rows
         shown = ""
-        for i in from..f.options.len() {
-            if i > from { shown.push("\n") }
-            shown.push(f.options[i].label)
-            if i > from + 1000 { break }
+        // When there is no room for all chosen ones among the others, they come alone.
+        if !all_seen { shown = value.clone() } else {
+            for i in from..f.options.len() {
+                if i > from { shown.push("\n") }
+                shown.push(f.options[i].label)
+                if i > from + 1000 { break }
+            }
         }
     }
     let pen = d.pick_pen(look.font, shown)?
@@ -614,22 +622,19 @@ pub fn Doc.flatten(mut d: Doc, num: u32, all: bool) -> u64 fails { Error } {
     gone
 }
 
-/// Whether the appearance of a widget has any text.
-priv fn Doc.shows_text(d: Doc, widget: u32) -> bool {
+/// Whether the appearance of a widget has the characters of a text, in whatever order.
+priv fn Doc.shows_value(d: Doc, widget: u32, value: str) -> bool {
     let x = as_dict(d.at(widget)) ?? return false
-    let form = d.appearance(x) ?? return false
-    let .Stream(s) = d.at(form) else { return false }
-    let code = try { d.decode(s, d.max_stream)?.bytes } catch { _ => return false }
-    let p: u64 = 0
-    while true {
-        let tok = try { next_token(code, mut p, 0, false)? } catch { _ => return false }
-        match move tok {
-            .End => return false
-            .Word { start, end } => { let op = code[start..end]; if std.bytes.eq(op, b"Tj") || std.bytes.eq(op, b"TJ") || std.bytes.eq(op, b"'") || std.bytes.eq(op, b"\"") || std.bytes.eq(op, b"Do") { return true } }
-            _ => {}
-        }
-    }
-    false
+    let text = d.form_text(d.appearance(x) ?? return false) ?? return false
+    letters_of(text) == letters_of(value)
+}
+
+/// The characters of a text except white space, sorted.
+priv fn letters_of(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.chars() { let v: u32 = c; if v > 32 && v != 0xa0 { out.push(v) } }
+    out.sort()
+    out
 }
 
 /// The object number of the normal appearance stream, picked by `/AS` when there are several.
@@ -660,8 +665,8 @@ pub fn Doc.flatten_form(mut d: Doc) -> u64 fails { Error } {
             let able = known ?? d.can_draw(f, shown)?
             known = .Some(able)
             if able { d.draw_value(f, w, shown)? }
-            // An old appearance may do. An empty one does not show the value.
-            else if !d.shows_text(w) { fail .Unsupported("the fonts of this form cannot draw the text in '${f.name}', so it cannot become part of the page") }
+            // The appearance in the file will do when it shows this value. It can also show an old one.
+            else if !d.shows_value(w, shown) { fail .Unsupported("the fonts of this form cannot draw the text in '${f.name}', so it cannot become part of the page") }
         }
     }
     let n: u64 = 0

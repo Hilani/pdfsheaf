@@ -115,6 +115,8 @@ priv fn Doc.read_table(mut d: Doc, from: u64, mut found: Vec<Located>) -> Dict f
             if p >= d.data.len() { return bad("bad xref entry")? }
             let used = d.data[p] == 'n'
             p += 1
+            // Some programs begin at 1 with the entry of object 0, which is the head of the free list.
+            if k == 0 && first == 1 && off == 0 && gen == 65535 && !used { first = 0 }
             let num = first + k
             if num > MAX_OBJ_NUM { return bad("object number too large")? }
             found.push(Located { num: num.to_u32(), gen: std.num.min(gen, 65535).to_u32(), place: if used && off > 0 { .At(off) } else { .Free } })

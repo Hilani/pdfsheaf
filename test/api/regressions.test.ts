@@ -1,5 +1,5 @@
 /** Cases that once went wrong. */
-import { ArgumentError, LimitError, PDF, PdfError, UnsupportedError, safeName } from "pdfsheaf";
+import { ArgumentError, LimitError, PDF, type Page, PdfError, UnsupportedError, safeName } from "pdfsheaf";
 import { describe, expect, it } from "vitest";
 import { form, hello, hostile, includes, marked, opened, pages, pdf, stream, words } from "../samples.js";
 
@@ -83,14 +83,16 @@ describe("nothing of a removed page comes back", () => {
   const tied = (): Uint8Array => pdf([
     "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[8 0 R 9 0 R 10 0 R]/XFA(XFA-SECRET)>>/StructTreeRoot 11 0 R>>", "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/MediaBox[0 0 99 99]/Resources 5 0 R>>",
     "<</Type/Page/Parent 2 0 R/Contents 6 0 R/Annots[8 0 R 13 0 R 14 0 R]>>", "<</Type/Page/Parent 2 0 R/Contents 7 0 R/Annots[9 0 R]>>",
-    "<</Font<</F 15 0 R>>/XObject<</One 16 0 R/Two 17 0 R/Outer 18 0 R>>>>", stream("BT /F 9 Tf (ONE) Tj ET /Outer Do"), stream("BT /F 9 Tf (PAGE-SECRET) Tj ET /Two Do"),
+    "<</Font<</F 15 0 R>>/XObject<</One 16 0 R/Two 17 0 R/Outer 18 0 R>>/Pattern<</P 19 0 R>>>>", stream("BT /F 9 Tf (ONE) Tj ET /Outer Do"),
+    stream("BT /F 9 Tf (PAGE-SECRET) Tj ET /Two Do /Pattern cs /P scn 0 0 9 9 re f"),
     "<</FT/Btn/Ff 65536/T(reset)/Subtype/Widget/Rect[0 0 9 9]/P 3 0 R/A<</S/ResetForm/Fields[9 0 R]>>>>",
     "<</FT/Tx/T(two)/V(FIELD-SECRET)/Subtype/Widget/Rect[0 0 9 9]/P 4 0 R>>", "<</FT/Tx/T(lost)/V(LOST-SECRET)/Subtype/Widget/Rect[0 0 9 9]/P 4 0 R>>",
     "<</Type/StructTreeRoot/K 12 0 R>>", "<</S/P/P 11 0 R/ActualText(TREE-SECRET)/K[<</Type/StructElem/S/Span/P 12 0 R/Pg 3 0 R/K 0>><</Type/StructElem/S/Span/P 12 0 R/Pg 4 0 R/K 0>>]>>",
     "<</Type/Annot/Subtype/Link/Rect[0 0 9 9]/Dest[4 0 R/Fit]>>", "<</Type/Annot/Subtype/Link/Rect[0 0 9 9]/A<</S/GoTo/D[3 0 R/Fit]/SD[12 0 R/Fit]>>>>",
     "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>", stream("0 0 1 1 re f % INNER-ONE", box), stream("BT /F 9 Tf (DRAWN-SECRET) Tj ET", box), stream("/One Do", box),
+    stream("BT /F 9 Tf (PATTERN-SECRET) Tj ET", "/Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 9 9]/XStep 9/YStep 9/Resources<<>>"),
   ]);
-  const secrets = ["PAGE-SECRET", "FIELD-SECRET", "LOST-SECRET", "DRAWN-SECRET", "TREE-SECRET", "XFA-SECRET"];
+  const secrets = ["PAGE-SECRET", "FIELD-SECRET", "LOST-SECRET", "DRAWN-SECRET", "TREE-SECRET", "XFA-SECRET", "PATTERN-SECRET"];
   const found = (bytes: Uint8Array): string[] => secrets.filter((s) => includes(bytes, s));
 
   it("in a file that is saved, extracted, split, merged or stamped", async () => {
@@ -113,8 +115,31 @@ describe("nothing of a removed page comes back", () => {
   it("and what is still drawn stays, also by drawings inside drawings", async () => {
     const doc = await PDF.open(tied());
     doc.remove(0);
-    expect(found(await opened(doc))).toEqual(["PAGE-SECRET", "FIELD-SECRET", "LOST-SECRET", "DRAWN-SECRET"]);
+    expect(found(await opened(doc))).toEqual(["PAGE-SECRET", "FIELD-SECRET", "LOST-SECRET", "DRAWN-SECRET", "PATTERN-SECRET"]);
     expect(includes(await opened(doc), "INNER-ONE")).toBe(false);
+  });
+
+  it("but nothing of its other copy goes with it", async () => {
+    const field = "/FT/Tx/T(name)/V(Ada)/Subtype/Widget/Rect[0 0 99 9]";
+    const doc = (await PDF.open(pages(["x"], "/AcroForm<</Fields[6 0 R]>>", [`<<${field}/P 4 0 R>>`], "/Annots[6 0 R]"))).extract([0, 0]);
+    expect(names(doc)).toEqual(["name@0", "name_2@1"]);
+    doc.remove(1);
+    expect(names(await again(doc))).toEqual(["name@0"]);
+    // One page object in two places, and a field that says it is on the other page.
+    for (const file of [
+      pdf(["<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[4 0 R]>>>>", "<</Type/Pages/Kids[3 0 R 3 0 R]/Count 2/MediaBox[0 0 99 99]>>", "<</Type/Page/Parent 2 0 R/Annots[4 0 R]>>", `<<${field}/P 3 0 R>>`]),
+      pages(["x", "y"], "/AcroForm<</Fields[8 0 R]>>", [`<<${field}/P 4 0 R>>`], "/Annots[8 0 R]"),
+    ]) {
+      const twice = await PDF.open(file);
+      twice.remove(0);
+      expect(names(await again(twice))).toEqual(["name@0"]);
+      expect(includes(plain(twice), "null")).toBe(false);
+    }
+  });
+
+  it("when the form lists something that is no field", async () => {
+    const doc = await PDF.open(pages(["Visible"], "/AcroForm<</Fields[3 0 R]>>"));
+    expect(doc.extract(0).text()).toBe("Visible");
   });
 
   it("when its list of annotations leads elsewhere", async () => {
@@ -134,6 +159,44 @@ describe("nothing of a removed page comes back", () => {
     expect(names(out)).toEqual(["both@0", "person.salary@0", "both_2@1,2", "person_2.name@1", "person_2.salary@2"]);
     expect(names(source.extract([0, 1, 1]))).toEqual(["both@0,1", "person.name@0", "person.salary@1", "both_2@2", "person_2.salary@2"]);
   });
+});
+
+describe("what a page draws comes along", () => {
+  const form = (data: string, more = ""): string => stream(data, `/Type/XObject/Subtype/Form/BBox[0 0 99 99]${more}`);
+  const type3 = "<</Type/Font/Subtype/Type3/FontBBox[0 0 9 9]/FontMatrix[1 0 0 1 0 0]/FirstChar 97/LastChar 97/Widths[9]/Encoding<</Differences[97/a]>>/CharProcs<</a 11 0 R>>>>";
+  /** Two pages with one list of drawings. The first page draws A in some way, and the second draws B. */
+  const two = (first: string, more: { lists?: string; page?: string; extra?: string[]; contents?: string } = {}): Uint8Array => pdf([
+    "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/MediaBox[0 0 99 99]>>",
+    `<</Type/Page/Parent 2 0 R/Contents ${more.contents ?? "5 0 R"}/Resources 7 0 R${more.page ?? ""}>>`, "<</Type/Page/Parent 2 0 R/Contents 6 0 R/Resources 7 0 R>>",
+    first, stream("/B Do"), `<</XObject<</A 8 0 R/B 9 0 R/F 10 0 R>>${more.lists ?? ""}>>`, form("0 0 1 1 re f % DRAWN-A"), form("0 0 1 1 re f % DRAWN-B"), ...(more.extra ?? []),
+  ]);
+  const picture = "q BI /W 1 /H 1 /BPC 8 /CS /G ID x EI";
+  const cases: Record<string, Uint8Array> = {
+    "by name": two(stream("/A Do")),
+    "by a name with escapes": two(stream("/#41 Do")),
+    "in content in two parts": two(stream("/A"), { contents: "[5 0 R 10 0 R]", extra: [stream(" Do")] }),
+    "after an inline image": two(stream(`${picture} Q /A Do`)),
+    "after an inline image and a letter": two(stream(`${picture} (\xe9) pop Q /A Do`)),
+    "in content that nobody can unpack": two(stream("/A Do", "/Filter/Nope")),
+    "in a drawing without resources": two(stream("/F Do"), { extra: [form("/A Do")] }),
+    "in a drawing with empty resources": two(stream("/F Do"), { extra: [form("/A Do", "/Resources<<>>")] }),
+    "in a soft mask": two(stream("/G gs"), { lists: "/ExtGState<</G<</SMask<</S/Luminosity/G 10 0 R>>>>>>", extra: [form("/A Do")] }),
+    "in a pattern": two(stream("/Pattern cs /P scn 0 0 9 9 re f"), { lists: "/Pattern<</P 10 0 R>>", extra: [stream("/A Do", "/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 9 9]/XStep 9/YStep 9")] }),
+    "in an annotation": two(stream("0 g"), { page: "/Annots[10 0 R]", extra: ["<</Type/Annot/Subtype/Stamp/Rect[0 0 9 9]/AP<</N 11 0 R>>>>", form("/A Do", "/Resources<<>>")] }),
+    "in a state of a button": two(stream("0 g"), { page: "/Annots[10 0 R]", extra: ["<</Type/Annot/Subtype/Widget/Rect[0 0 9 9]/AS/On/AP<</N<</On 11 0 R>>>>>>", form("/A Do")] }),
+    "in a glyph": two(stream("BT /T 1 Tf (a) Tj ET"), { lists: "/Font<</T 10 0 R>>", extra: [type3, stream("9 0 d0 /A Do")] }),
+  };
+
+  for (const [name, file] of Object.entries(cases)) {
+    it(name, async () => {
+      const doc = await PDF.open(file);
+      expect(includes(await opened(doc.extract(0)), "DRAWN-A")).toBe(true);
+      doc.remove(1);
+      const left = await opened(doc);
+      expect(includes(left, "DRAWN-A")).toBe(true);
+      if (!name.includes("letter") && !name.includes("nobody")) expect(includes(left, "DRAWN-B")).toBe(false);
+    });
+  }
 });
 
 describe("a call that fails", () => {
@@ -180,6 +243,20 @@ describe("a call that fails", () => {
       expect(plain(doc).length === before.length && plain(doc).every((b, k) => b === before[k]), `change ${i}`).toBe(true);
       expect(doc.text()).toBe(text);
     }
+  });
+
+  it("leaves no numbers behind that lead to something else", async () => {
+    const stop = (): never => { throw new Error("stop"); };
+    const doc = await PDF.open(hello());
+    let lost: Page | undefined;
+    expect(() => doc.label("x", { opacity: 0.5, onProgress: () => { [lost] = doc.append(hello()); stop(); } })).toThrow("stop");
+    expect(() => doc.label("x", { opacity: 0.5, onProgress: stop })).toThrow("stop");
+    const states = Array.from({ length: 30 }, (_, i) => `/G${i} ${7 + i} 0 R`).join("");
+    doc.append(pages(["x"], "", Array.from({ length: 31 }, () => "<</Type/ExtGState/ca 0/CA 0>>"), `/Resources<</ExtGState<<${states}>>/Font<</F1 3 0 R>>>>`));
+    for (let i = 0; i < 9; i++) doc.append(hello(), { pages: 0 });
+    expect(lost?.index).toBe(-1);
+    doc.label("watermark", { opacity: 0.5, pages: 0 });
+    expect(includes(plain(doc.extract(0)), "/ca 0.5")).toBe(true);
   });
 
   it("inside a progress function makes the call around it fail", async () => {
@@ -337,6 +414,14 @@ describe("cleaning", () => {
   });
 });
 
+describe("lists of references", () => {
+  it("have no holes after cleaning", async () => {
+    const doc = await PDF.open(pages(["x"], "", ["<</Type/Annot/Subtype/FileAttachment/Rect[0 0 9 9]/FS 7 0 R>>", "<</Type/Filespec/F(x)/EF<</F 8 0 R>>>>", stream("MZ")], "/Annots[6 0 R]/AF[7 0 R]"));
+    expect(doc.clean()).toEqual([{ kind: "embedded-file", count: 2 }]);
+    expect(includes(plain(doc), "null")).toBe(false);
+  });
+});
+
 describe("stripping", () => {
   it("keeps hidden layers hidden", async () => {
     const doc = await PDF.open(pdf([
@@ -359,6 +444,14 @@ describe("stripping", () => {
     doc.page(0).strip({ text: true });
     expect(includes(await opened(doc), "TREE-ONE")).toBe(false);
     expect(includes(plain(doc), "TREE-TWO")).toBe(true);
+  });
+
+  it("keeps what a very deep structure tree says about other pages", async () => {
+    const deep = Array.from({ length: 130 }, (_, i) => `<</Type/StructElem/S/Div/P ${i + 9} 0 R/K ${i === 129 ? "0" : `${i + 11} 0 R`}/Pg 4 0 R>>`);
+    const doc = await PDF.open(pages(["x", "y"], "/StructTreeRoot 8 0 R", ["<</Type/StructTreeRoot/K[9 0 R 10 0 R]>>", "<</Type/StructElem/S/P/P 8 0 R/Pg 4 0 R/K 1/Alt(KEPT)>>", ...deep]));
+    doc.page(1).strip({ text: true });
+    expect(includes(plain(doc), "/StructTreeRoot")).toBe(true);
+    expect(includes(plain(doc), "KEPT")).toBe(true);
   });
 
   it("reaches patterns and masks", async () => {
@@ -407,6 +500,32 @@ describe("flattening", () => {
     expect(includes(plain(doc), "old value")).toBe(false);
     doc.fill({ t: "blue" }, { flatten: true });
     expect(doc.text()).toBe("x\nred\ngreen\nblue");
+  });
+
+  it("shows the chosen option of a list box that is too small for all", async () => {
+    const options = Array.from({ length: 20 }, (_, i) => `(opt${i})`).join("");
+    const list = async (fill: string | string[]): Promise<string> => {
+      const doc = await PDF.open(one(`/FT/Ch/Ff 2097152/Opt[${options}]/Rect[72 600 300 640]`));
+      doc.fill({ t: fill }, { flatten: true });
+      return doc.text().replace(/\n/g, " ");
+    };
+    expect(await list("opt1")).toBe("x opt0 opt1 opt2");
+    expect(await list("opt15")).toBe("x opt15 opt16 opt17");
+    expect(await list(["opt2", "opt9"])).toBe("x opt2 opt9");
+  });
+
+  it("does not take an old value for the new one", async () => {
+    const shows = (text: string): Uint8Array => pdf([
+      "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[4 0 R]/NeedAppearances true/DA(/Helv 12 Tf 0 g)/DR<</Font<</Helv 7 0 R>>>>>>>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 612 792]>>",
+      "<</Type/Page/Parent 2 0 R/Annots[4 0 R]>>", "<</FT/Tx/T(name)/V<FEFF06330644062706450020>/Subtype/Widget/F 4/Rect[72 600 300 620]/AP<</N 6 0 R>>>>",
+      "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding<</Differences[97/uni0633/uni0644/uni0627/uni0645]>>>>",
+      stream(`BT /H 12 Tf 2 5 Td (${text}) Tj ET`, "/Type/XObject/Subtype/Form/BBox[0 0 228 20]/Resources<</Font<</H 5 0 R>>>>"), "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ]);
+    const old = await PDF.open(shows("ddd"));
+    expect(() => old.flatten()).toThrow(UnsupportedError);
+    const right = await PDF.open(shows("dcba"));
+    right.flatten();
+    expect(right.text()).toBe("سلام");
   });
 
   it("leaves out what is not for the screen, and keeps layers", async () => {

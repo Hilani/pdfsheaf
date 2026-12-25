@@ -58,6 +58,8 @@ priv fn Doc.hold_fields(d: Doc, num: u32, mut held: Vec<bool>, depth: u64) {
     let n = num.to_u64()
     if depth > MAX_DEPTH || n >= held.len() || held[n] { return }
     let .Some(x) = as_dict(d.at(num)) else { return }
+    // A damaged form can list a font or a picture.
+    if !x.has("FT") && x.has("Type") && !is_named(x, "Type", "Annot") { return }
     held[n] = true
     if d.get(x, "Kids") is .Array(xs) { for k in xs { if k is .Ref { num, .. } { d.hold_fields(num, mut held, depth + 1) } } }
 }
@@ -160,6 +162,7 @@ pub fn Doc.import_pages(mut d: Doc, src: Doc, list: [u64], at: u64) -> Vec<u32> 
     let theirs = src.label_marks()
     let whole = src.covers(list)
     let from: u64 = 0
+    let uses = Uses.new()
     // Pages that were copied before get fields of their own, together with the others of this call.
     if list.any({ i => im.done.lookup(src.pages[i]) == Option<u64>.Some(im.round) }) { im.next_round() }
     for k in 0..list.len() {
@@ -180,7 +183,7 @@ pub fn Doc.import_pages(mut d: Doc, src: Doc, list: [u64], at: u64) -> Vec<u32> 
             // These point into structures of the old document that are not copied.
             if e.key == "Parent" || e.key == "StructParents" || e.key == "B" { continue }
             // Lists of pictures are often shared. A few pages do not need the pictures of all the others.
-            if e.key == "Resources" && !whole && move src.lean_resources(p, .None) is .Some(res) {
+            if e.key == "Resources" && !whole && move src.lean_resources(mut uses, p, .None) is .Some(res) {
                 y.set(e.key, .Dict(d.carry_dict(src, mut im, res)?))
                 continue
             }
@@ -192,6 +195,8 @@ pub fn Doc.import_pages(mut d: Doc, src: Doc, list: [u64], at: u64) -> Vec<u32> 
     d.carry_queue(src, mut im)?
     d.adopt_fields(src, mut im, list[from..])?
     d.end_import(src, move im)?
+    // Two copies of a page have annotations of their own, and each says where it is.
+    for p in made { d.settle_annots(p) }
     let to = std.num.min(at, d.pages.len())
     d.insert_pages(at, made)
     d.adopt_layers(src)?
