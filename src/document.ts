@@ -655,7 +655,7 @@ export class PDF {
     return this.#core.atomic(change, () => {
       for (const [num, page] of this.#made) {
         if (this.#core.indexOf(num) >= 0) continue;
-        page._end();
+        endPage(page);
         this.#made.delete(num);
       }
     });
@@ -720,6 +720,9 @@ export class PDF {
 // Runtimes without `Symbol.dispose` get the name that compilers fall back to for `using`.
 if (!Symbol.dispose) Object.defineProperty(PDF.prototype, Symbol.for("Symbol.dispose"), { value: PDF.prototype.close });
 
+/** For a page of a call that failed. Another object can get its number. */
+let endPage: (page: Page) => void;
+
 /** One page of a document. It stays the same page when others are added, moved or removed. */
 export class Page {
   readonly #core: Core;
@@ -734,9 +737,10 @@ export class Page {
     this.#num = num;
   }
 
-  /** @internal For a page of a call that failed. Another object can get its number. */
-  _end(): void {
-    this.#num = 0;
+  static {
+    endPage = (page) => {
+      page.#num = 0;
+    };
   }
 
   /** Page number from 0, or -1 after the page was removed. */
