@@ -113,6 +113,22 @@ describe("append and merge", () => {
     expect((await PDF.merge([])).pageCount).toBe(0);
   });
 
+  it("keeps hidden layers hidden", async () => {
+    const layered = pages(["Layers"], "/OCProperties<</OCGs[6 0 R 7 0 R]/D<</Order[6 0 R 7 0 R]/OFF[7 0 R]/AS[<</Event/Print/Category[/Print]/OCGs[7 0 R]>>]>>>>", [
+      "<</Type/OCG/Name(Shown)>>", "<</Type/OCG/Name(Secret)>>",
+    ], "/PieceInfo<</X[6 0 R 7 0 R]>>");
+    const doc = await PDF.open(hello());
+    doc.append(layered);
+    doc.append(layered);
+    doc.append(pages(["No layers"]));
+    const text = new TextDecoder("latin1").decode(doc.save({ compact: false }));
+    const numbers = [...text.matchAll(/(\d+) 0 obj\n<<[^\n]*\/Name \(Secret\)/g)].map((m) => m[1]);
+    expect(numbers).toHaveLength(2);
+    expect(/\/OFF \[([^\]]*)\]/.exec(text)?.[1]).toBe(numbers.map((n) => `${n} 0 R`).join(" "));
+    expect(/\/OCGs \[([^\]]*)\]/.exec(text)?.[1]?.split(" R").length).toBeGreaterThan(1);
+    expect(text).toContain("/Event /Print");
+  });
+
   it("extracts and splits", async () => {
     const doc = await PDF.open(pages(["1", "2", "3", "4", "5"]));
     doc.setMetadata({ title: "Numbers" });
@@ -298,6 +314,15 @@ describe("document", () => {
     expect(flat.fields()).toEqual([]);
     expect(flat.text()).toContain("Ada Löwe");
     expect(flat.text()).toContain("Syria");
+  });
+
+  it("draws fields that have no appearance before it flattens them", async () => {
+    const doc = await PDF.open(form());
+    expect(doc.text()).not.toContain("Uppsala");
+    doc.flatten();
+    const flat = await saved(doc);
+    expect(flat.text()).toContain("Uppsala");
+    expect(flat.text()).toContain("Sweden");
   });
 
   it("checks every field before it changes one", async () => {

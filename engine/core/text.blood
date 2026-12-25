@@ -23,6 +23,9 @@ pub struct Glyph {
     pub pad: f32
     /// It stands for a letter that is written from right to left.
     pub rtl: bool
+    /// What is between this glyph and the one before it, when they were put into another order: 1 for
+    /// nothing, 2 for a space. Zero leaves it to their places on the page.
+    pub join: u8
 }
 
 pub struct PageText { pub glyphs: Vec<Glyph>, pub pool: Vec<str> }
@@ -359,7 +362,7 @@ priv fn Reader.show_with(mut t: Reader, f: Font, s: [u8]) {
     let per = if g.size != 0.0 { len / (if g.size < 0.0 { 0.0 - g.size } else { g.size }) } else { 0.0 }
     let base = Glyph {
         ch: 0, font: g.font - 1, x, y, ex: x, ey: y, ux: ux.to_f32(), uy: uy.to_f32(), size: height.to_f32(),
-        up: (f.ascent * height).to_f32(), down: (f.descent * height).to_f32(), space: (f.space * len).to_f32(), pad: 0.0, rtl: false,
+        up: (f.ascent * height).to_f32(), down: (f.descent * height).to_f32(), space: (f.space * len).to_f32(), pad: 0.0, rtl: false, join: 0,
     }
     // Distance moved so far, in unscaled text space.
     let moved = 0.0

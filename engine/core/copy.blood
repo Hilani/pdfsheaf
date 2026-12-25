@@ -131,6 +131,7 @@ pub fn Doc.import_pages(mut d: Doc, src: Doc, list: [u64], at: u64) -> Vec<u32> 
     d.end_import(src, move im)?
     d.insert_pages(at, made)
     d.adopt_fields(src, made)?
+    d.adopt_layers(src)?
     made
 }
 
@@ -272,6 +273,89 @@ priv fn Doc.adopt_form_defaults(mut d: Doc, src: Doc, form: u32) fails { Error }
     let _ = d.set_key(form, "DR", .Dict(move mine))
 }
 
+// ---- Layers that come with copied pages ------------------------------------------------------
+
+/// The object numbers in an array of references.
+priv fn Doc.ref_list(d: Doc, x: Dict, key: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if d.get(x, key) is .Array(xs) { for o in xs { if o is .Ref { num, .. } { out.push(num) } } }
+    out
+}
+
+/// Appends references to an array of the dictionary object `num`.
+priv fn Doc.add_refs(mut d: Doc, num: u32, key: str, more: [u32]) {
+    if more.is_empty() { return }
+    let list: Vec<Obj> = []
+    if as_dict(d.at(num)) is .Some(x) && d.get(x, key) is .Array(xs) { list = xs.clone() }
+    for n in more { list.push(Obj.Ref { num: n, gen: 0 }) }
+    let _ = d.set_key(num, key, .Array(move list))
+}
+
+/// Lists the layers of copied pages in this document. Without that, a viewer shows what was hidden.
+priv fn Doc.adopt_layers(mut d: Doc, src: Doc) fails { Error } {
+    let .Some(root) = src.root() else { return }
+    let .Some(theirs) = src.get_dict(root, "OCProperties") else { return }
+    let none = Dict.new()
+    let setup = src.get_dict(theirs, "D") ?? none
+    let im = d.start_import(src)?
+    let come: Map<u32, u32> = Map.new()
+    let news: Vec<u32> = []
+    for num in src.ref_list(theirs, "OCGs") {
+        let n = num.to_u64()
+        if n < im.map.len() && im.map[n] != 0 && !come.contains(num) { come.insert(num, im.map[n]); news.push(num) }
+    }
+    d.end_import(src, move im)?
+    if news.is_empty() { return }
+    let off: Set<u32> = Set.new()
+    for n in src.ref_list(setup, "OFF") { let _ = off.insert(n) }
+    if src.get_name(setup, "BaseState") == "OFF" {
+        let on: Set<u32> = Set.new()
+        for n in src.ref_list(setup, "ON") { let _ = on.insert(n) }
+        for n in news { if !on.contains(n) { let _ = off.insert(n) } }
+    }
+
+    let fresh = Dict.new()
+    fresh.set("OCGs", .Array([]))
+    let ours = d.child(d.root_num()?, "OCProperties", move fresh)?
+    let have: Set<u32> = Set.new()
+    if as_dict(d.at(ours)) is .Some(x) { for n in d.ref_list(x, "OCGs") { let _ = have.insert(n) } }
+    let added: Vec<u32> = []
+    let hidden: Vec<u32> = []
+    let shown: Vec<u32> = []
+    for n in news {
+        let here = come.lookup(n) ?? continue
+        if !have.insert(here) { continue }
+        added.push(here)
+        if off.contains(n) { hidden.push(here) } else { shown.push(here) }
+    }
+    if added.is_empty() { return }
+    d.add_refs(ours, "OCGs", added)
+    let mine = d.child(ours, "D", Dict.new())?
+    d.add_refs(mine, "OFF", hidden)
+    d.add_refs(mine, "ON", shown)
+    if setup.has("Order") { d.add_refs(mine, "Order", added) }
+    // What switches layers on or off by itself, for printing and the like.
+    let auto: Vec<Obj> = []
+    if src.get(setup, "AS") is .Array(xs) {
+        for o in xs {
+            let x = as_dict(src.resolve(o)) ?? continue
+            let list: Vec<Obj> = []
+            for n in src.ref_list(x, "OCGs") { if come.lookup(n) is .Some(here) { list.push(Obj.Ref { num: here, gen: 0 }) } }
+            if list.is_empty() || auto.len() >= 100 { continue }
+            let y = Dict.new()
+            y.set("Event", src.get(x, "Event").to_owned())
+            if src.get(x, "Category") is .Array(cs) { y.set("Category", .Array([src.resolve(c).to_owned() for c in cs])) }
+            y.set("OCGs", .Array(move list))
+            auto.push(.Dict(move y))
+        }
+    }
+    if auto.is_empty() { return }
+    let list: Vec<Obj> = []
+    if as_dict(d.at(mine)) is .Some(x) && d.get(x, "AS") is .Array(xs) { list = xs.clone() }
+    for a in move auto { list.push(move a) }
+    let _ = d.set_key(mine, "AS", .Array(move list))
+}
+
 // ---- Stamping --------------------------------------------------------------------------------
 
 /// A page as a form XObject: its content, clipped to its crop box, with its own resources.
@@ -307,6 +391,7 @@ pub fn Doc.stamp(mut d: Doc, num: u32, src: Doc, from: u32, m: Mat, over: bool, 
         for a in xs { if as_dict(src.resolve(a)) is .Some(x) { annots.push(.Dict(d.carry_dict(src, mut im, x)?)) } }
     }
     d.end_import(src, move im)?
+    d.adopt_layers(src)?
     d.place(num, made, src.page_box(from, "MediaBox"), m, over, expand, state)?
     d.place_annots(num, move annots, m)?
 }

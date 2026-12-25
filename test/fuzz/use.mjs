@@ -1,0 +1,88 @@
+/** Runs everything the API can do on one file. Only documented errors may come out, and what is saved must open again. */
+import { LimitError, PDF, PdfError } from "../../dist/node.js";
+
+export const LIMITS = { memory: 256 * 1024 * 1024, work: 3000, stream: 32 * 1024 * 1024 };
+
+export async function use(bytes, options = {}) {
+  const limits = options.limits ?? LIMITS;
+  const errors = [];
+  let doc;
+  const attempt = (f) => {
+    try {
+      return f();
+    } catch (e) {
+      if (!(e instanceof PdfError) || e.code === "engine" || e.code === "closed" || e.code === "load") throw e;
+      errors.push(e instanceof LimitError ? `limit ${e.limit}` : e.code);
+      return undefined;
+    }
+  };
+  try {
+    doc = await PDF.open(bytes, { limits });
+  } catch (e) {
+    if (!(e instanceof PdfError) || e.code === "engine") throw e;
+    return [e instanceof LimitError ? `limit ${e.limit}` : e.code];
+  }
+  const fresh = async (f) => {
+    const other = await PDF.open(bytes, { limits });
+    try {
+      attempt(() => f(other));
+      const saved = attempt(() => other.save({ compact: errors.length % 2 === 0 }));
+      if (saved) (await PDF.open(saved, { limits: { ...limits, memory: 2 * limits.memory, work: 2 * limits.work } })).close();
+    } finally {
+      other.close();
+    }
+  };
+  attempt(() => doc.info());
+  attempt(() => doc.metadata());
+  attempt(() => doc.xmp());
+  attempt(() => doc.bookmarks());
+  attempt(() => doc.audit());
+  attempt(() => doc.fields());
+  attempt(() => doc.attachments().slice(0, 5).map((a) => attempt(() => a.data())));
+  attempt(() => doc.search("a", { limit: 20 }));
+  const pages = attempt(() => doc.pages) ?? [];
+  for (const page of pages.slice(0, 5)) {
+    attempt(() => page.text({ layout: true }));
+    attempt(() => page.text());
+    attempt(() => page.words());
+    attempt(() => page.label);
+    attempt(() => [page.width, page.height, page.rotation, page.box("media")]);
+    attempt(() => page.images().slice(0, 5).map((i) => attempt(() => i.file())));
+  }
+  const n = pages.length;
+  await fresh(() => {});
+  await fresh((d) => d.clean({ links: true, metadata: true }));
+  if (n > 0) {
+    await fresh((d) => {
+      d.label("x", { rotate: 30, opacity: 0.5 });
+      d.stamp(d, { sourcePage: 0, scale: 0.3, position: "top-right" });
+      d.page(0).highlight({ x0: 1, y0: 2, x1: 30, y1: 40 });
+      d.rotate(90, 0);
+      d.flatten({ annotations: true });
+    });
+    await fresh((d) => {
+      for (const f of d.fields().slice(0, 10)) {
+        attempt(() => d.fill({ [f.name]: f.type === "checkbox" ? true : f.type === "text" ? "Ada ä" : (f.options[0]?.value ?? f.states[0] ?? "x") }));
+      }
+      d.flatten();
+    });
+    await fresh((d) => d.page(0).strip({ text: true, images: true }));
+    await fresh((d) => {
+      d.setMetadata({ title: "T", author: null });
+      d.addBookmark("B", { page: 0 });
+      d.append(d, { pages: 0, title: "again" });
+      d.removeBookmarks();
+      d.attach("a.txt", "a");
+      attempt(() => d.save({ dedupe: true }));
+      d.encrypt({ userPassword: "" , ownerPassword: "o" });
+    });
+    const part = attempt(() => doc.extract([n - 1, 0].slice(0, n)));
+    if (part) {
+      const saved = attempt(() => part.save());
+      if (saved) (await PDF.open(saved)).close();
+      part.close();
+    }
+  }
+  doc.close();
+  return errors;
+}

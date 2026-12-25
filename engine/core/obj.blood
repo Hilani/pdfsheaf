@@ -49,7 +49,7 @@ pub enum Data {
     /// In `Doc.data`.
     Span { off: u64, len: u64 }
     /// In `Doc.data`, encrypted with the key for this object number and generation.
-    Sealed { off: u64, len: u64, num: u32, gen: u32 }
+    Sealed { off: u64, len: u64, num: u32, gen: u32, cipher: Cipher }
     Owned(Vec<u8>)
 }
 

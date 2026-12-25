@@ -1,10 +1,15 @@
-"""Makes test/fixtures.ts: small files that qpdf encrypted in every way PDF knows. Needs qpdf and pypdf."""
+"""Makes test/fixtures.ts: small files that qpdf encrypted in every way PDF knows, and two tiny fonts. Needs qpdf and fontTools."""
 
 import base64
+import io
 import json
 import pathlib
 import subprocess
 import tempfile
+
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.t2CharStringPen import T2CharStringPen
+from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PLAIN = b"""%PDF-1.4
@@ -32,7 +37,49 @@ with tempfile.TemporaryDirectory() as folder:
     for name, (method, how, before) in WAYS.items():
         subprocess.run(["qpdf", *before, "--static-id", "--encrypt", "user", "owner", *how, "--", plain, made], check=False, stderr=subprocess.DEVNULL)
         out[name] = {"method": method, "user": "user", "owner": "owner", "data": base64.b64encode(made.read_bytes()).decode()}
-text = "/** Made by tools/make-fixtures.py with qpdf. */\n"
+
+
+def square(pen):
+    for i, p in enumerate([(0, 0), (0, 500), (500, 500), (500, 0)]):
+        (pen.lineTo if i else pen.moveTo)(p)
+    pen.closePath()
+    return pen
+
+
+def cff() -> bytes:
+    """A CFF font whose own encoding puts A, fi and alpha on the codes 1, 2 and 3."""
+    order = [".notdef", "A", "fi", "alpha"]
+    build = FontBuilder(1000, isTTF=False)
+    build.setupGlyphOrder(order)
+    build.setupCharacterMap({65: "A"})
+    build.setupCFF("Tiny", {}, {g: square(T2CharStringPen(500, None)).getCharString() for g in order}, {})
+    build.setupHorizontalMetrics({g: (500, 0) for g in order})
+    build.setupHorizontalHeader()
+    top = build.font["CFF "].cff.topDictIndex[0]
+    top.Encoding = [order[i] if 0 < i < 4 else ".notdef" for i in range(256)]
+    out = io.BytesIO()
+    build.font["CFF "].cff.compile(out, build.font, isCFF2=False)
+    return out.getvalue()
+
+
+def truetype() -> bytes:
+    """A TrueType font where the glyphs 1 to 3 are H, i and the Arabic letter seen."""
+    order = [".notdef", "one", "two", "three"]
+    build = FontBuilder(1000, isTTF=True)
+    build.setupGlyphOrder(order)
+    build.setupCharacterMap({72: "one", 105: "two", 0x633: "three"})
+    build.setupGlyf({g: square(TTGlyphPen(None)).glyph() for g in order})
+    build.setupHorizontalMetrics({g: (500, 0) for g in order})
+    build.setupHorizontalHeader()
+    build.setupPost(keepGlyphNames=False)
+    out = io.BytesIO()
+    build.save(out)
+    return out.getvalue()
+
+
+fonts = {"cff": base64.b64encode(cff()).decode(), "truetype": base64.b64encode(truetype()).decode()}
+text = "/** Made by tools/make-fixtures.py with qpdf and fontTools. */\n"
 text += f"export const encrypted: Record<string, {{ method: string; user: string; owner: string; data: string }}> = {json.dumps(out, indent=2)};\n"
+text += f"export const fonts = {json.dumps(fonts, indent=2)};\n"
 (ROOT / "test" / "fixtures.ts").write_text(text)
 print(f"{len(out)} files")

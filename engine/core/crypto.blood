@@ -27,6 +27,8 @@ pub struct Handler {
     pub encrypt_metadata: bool
     pub strings: Cipher
     pub streams: Cipher
+    /// The other crypt filters, which a stream can ask for by name.
+    pub named: Vec<(str, Cipher)>
 }
 
 priv const PAD: [u8; 32] = [
@@ -400,7 +402,7 @@ pub fn Entropy.next(mut e: Entropy) -> [u8; 32] {
 pub fn Handler.create(user: [u8], owner: [u8], bits: u64, p: i64, id: [u8], mut rnd: Entropy) -> (Handler, Vec<u8>) fails { Error } {
     let h = Handler {
         v: 5, r: 6, length: 32, o: [], u: [], oe: [], ue: [], perms: [], p,
-        id: id.to_vec(), encrypt_metadata: true, strings: .AesCbc, streams: .AesCbc,
+        id: id.to_vec(), encrypt_metadata: true, strings: .AesCbc, streams: .AesCbc, named: [],
     }
     if bits == 128 {
         h.v = 4

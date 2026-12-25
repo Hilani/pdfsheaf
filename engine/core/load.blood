@@ -323,9 +323,11 @@ priv fn Doc.keep(mut d: Doc, i: u64, move x: Parsed, encrypt: u32) {
             obj = open_strings(h, d.key, x.num, x.gen, move obj)
             obj = match move obj {
                 .Stream(s) => {
-                    let clear = is_named(s.dict, "Type", "Metadata") && !h.encrypt_metadata || has_identity_crypt(s.dict)
+                    let clear = is_named(s.dict, "Type", "Metadata") && !h.encrypt_metadata
+                    let cipher = own_cipher(h, s.dict) ?? (if clear { Cipher.Identity } else { h.streams })
                     let t = move s
-                    if !clear && t.data is .Span { off, len } { t.data = .Sealed { off, len, num: x.num, gen: x.gen } }
+                    drop_crypt(mut t.dict)
+                    if !(cipher is .Identity) && t.data is .Span { off, len } { t.data = .Sealed { off, len, num: x.num, gen: x.gen, cipher } }
                     Obj.Stream(move t)
                 }
                 other => other
@@ -338,13 +340,35 @@ priv fn Doc.keep(mut d: Doc, i: u64, move x: Parsed, encrypt: u32) {
 
 priv fn is_named(d: Dict, key: str, want: str) -> bool { d.get(key) is .Some(v) && v is .Name(n) && n == want }
 
-/// `/Filter /Crypt` without a name means the stream is not encrypted.
-priv fn has_identity_crypt(d: Dict) -> bool {
-    let .Some(f) = d.get("Filter") else { return false }
-    match f {
-        .Name(n) => n == "Crypt"
-        .Array(xs) => xs.len() > 0 && xs[0] is .Name(n) && n == "Crypt"
-        _ => false
+/// The cipher that a stream asks for with a `/Crypt` filter, which must come first. Without a name it
+/// is not encrypted.
+priv fn own_cipher(h: Handler, d: Dict) -> Option<Cipher> {
+    let f = d.get("Filter") ?? return .None
+    let one: view Obj = if f is .Array(xs) && xs.len() > 0 { xs[0] } else { f }
+    if !(one is .Name(n) && n == "Crypt") { return .None }
+    let all = d.get("DecodeParms") ?? return .Some(.Identity)
+    let chosen: view Obj = if all is .Array(xs) && xs.len() > 0 { xs[0] } else { all }
+    let parms = as_dict(chosen) ?? return .Some(.Identity)
+    if parms.get("Name") is .Some(v) && v is .Name(name) {
+        for e in h.named { if e.0 == name { return .Some(e.1) } }
+    }
+    .Some(.Identity)
+}
+
+/// Takes the `/Crypt` filter out of a stream. The data is decrypted from here on, and when it is
+/// encrypted again on the way out, that is with the filter of the whole file.
+priv fn drop_crypt(mut d: Dict) {
+    let whole = is_named(d, "Filter", "Crypt")
+    let first = d.get("Filter") is .Some(f) && f is .Array(xs) && xs.len() > 0 && xs[0] is .Name(n) && n == "Crypt"
+    if whole { let _ = d.remove("Filter"); let _ = d.remove("DecodeParms") }
+    if !first { return }
+    for key in ["Filter", "DecodeParms"] {
+        let i = d.find(key) ?? continue
+        if move std.mem.replace(mut d.items[i].val, .Null) is .Array(xs) {
+            let ys = move xs
+            let _ = ys.try_remove(0)
+            d.items[i].val = .Array(move ys)
+        }
     }
 }
 
@@ -584,7 +608,16 @@ priv fn Doc.read_handler(mut d: Doc) -> Handler fails { Error } {
     let strings: Cipher = .Rc4
     let streams: Cipher = .Rc4
     let length = std.num.clamp(bits / 8, 5, 32).to_u64()
+    let named: Vec<(str, Cipher)> = []
     if v >= 4 {
+        if d.get_dict(enc, "CF") is .Some(all) {
+            for e in all.items {
+                if named.len() >= 32 || e.key == "Identity" { continue }
+                let one = as_dict(d.resolve(e.val)) ?? continue
+                // One that is not supported only matters when something uses it.
+                named.push((e.key.clone(), cipher_of(d.get_name(one, "CFM")) ?? continue))
+            }
+        }
         strings = d.crypt_filter(enc, "StrF")?
         streams = d.crypt_filter(enc, "StmF")?
         length = if v == 5 { 32 } else { 16 }
@@ -595,7 +628,7 @@ priv fn Doc.read_handler(mut d: Doc) -> Handler fails { Error } {
     Handler {
         v, r, length, o: bytes_of(enc, "O"), u: bytes_of(enc, "U"), oe: bytes_of(enc, "OE"), ue: bytes_of(enc, "UE"),
         perms: bytes_of(enc, "Perms"), p: d.get_int(enc, "P") ?? 0, id,
-        encrypt_metadata: !(enc.get("EncryptMetadata") is .Some(x) && x is .Bool(false)), strings, streams,
+        encrypt_metadata: !(enc.get("EncryptMetadata") is .Some(x) && x is .Bool(false)), strings, streams, named,
     }
 }
 
@@ -608,7 +641,11 @@ priv fn Doc.crypt_filter(d: Doc, enc: Dict, which: str) -> Cipher fails { Error 
     if name == "" || name == "Identity" { return .Identity }
     let .Some(all) = d.get_dict(enc, "CF") else { return bad("no crypt filters")? }
     let .Some(one) = d.get_dict(all, name) else { return bad("no crypt filter /$name")? }
-    match d.get_name(one, "CFM") {
+    cipher_of(d.get_name(one, "CFM"))?
+}
+
+priv fn cipher_of(method: str) -> Cipher fails { Error } {
+    match method {
         "V2" => .Rc4
         "AESV2" | "AESV3" => .AesCbc
         "None" | "" => .Identity

@@ -21,6 +21,7 @@ pub fn starts_rtl(s: str) -> bool { for c in s.chars() { let v: u32 = c; return 
 priv fn is_latin(ch: u32) -> bool { ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z' || ch >= 0xc0 && ch < 0x530 }
 
 priv fn Glyph.gap(a: Glyph, b: Glyph) -> Gap {
+    if b.join > 0 { return if b.join == 1 { .None } else { .Space } }
     let ux = a.ux.to_f64()
     let uy = a.uy.to_f64()
     if ux * b.ux.to_f64() + uy * b.uy.to_f64() < 0.9 { return .Line }
@@ -104,30 +105,35 @@ priv fn mirrored(ch: u32) -> u32 {
     }
 }
 
-/// Reverses the glyphs from `from` up to `to`.
-priv fn PageText.turn(mut t: PageText, from: u64, to: u64) {
-    let lo = from
-    let hi = to
-    while lo + 1 < hi {
-        hi -= 1
-        let x = t.glyphs[lo]
-        t.glyphs[lo] = t.glyphs[hi]
-        t.glyphs[hi] = x
-        lo += 1
-    }
-}
-
 /// Reverses a stretch of right-to-left text. Numbers in it still run from left to right, and brackets
-/// face the other way.
+/// face the other way. Whether there is a space between two characters depends on what is next to them
+/// on the page, so that is noted down before they move.
 priv fn PageText.turn_rtl(mut t: PageText, from: u64, to: u64) {
-    t.turn(from, to)
-    let i = from
-    while i < to {
-        if !is_figure(t.glyphs[i].ch) { t.glyphs[i].ch = mirrored(t.glyphs[i].ch); i += 1; continue }
-        let end = i + 1
-        while end < to && (is_figure(t.glyphs[end].ch) || joins_figures(t.glyphs[end].ch) && end + 1 < to && is_figure(t.glyphs[end + 1].ch)) { end += 1 }
-        t.turn(i, end)
-        i = end
+    let old: Vec<Glyph> = t.glyphs.view_of()[from..to].to_vec()
+    let n = old.len()
+    // Whether there is a gap to the right of each character.
+    let gaps: Vec<bool> = Vec.with_capacity(n)
+    for i in 0..(n - 1) { gaps.push(old[i].gap(old[i + 1]) != Gap.None) }
+    let order: Vec<u64> = Vec.with_capacity(n)
+    let i = n
+    while i > 0 {
+        i -= 1
+        if !is_figure(old[i].ch) { order.push(i); continue }
+        let first = i
+        while first > 0 && (is_figure(old[first - 1].ch) || joins_figures(old[first - 1].ch) && first > 1 && is_figure(old[first - 2].ch)) { first -= 1 }
+        for k in first..=i { order.push(k) }
+        i = first
+    }
+    for k in 0..n {
+        let g = old[order[k]]
+        g.ch = mirrored(g.ch)
+        if k > 0 {
+            let a = order[k - 1]
+            let b = order[k]
+            let apart = if a + 1 == b { gaps[a] } else if is_figure(old[a].ch) { gaps[b] } else { gaps[a - 1] }
+            g.join = if apart { 2 } else { 1 }
+        }
+        t.glyphs[from + k] = g
     }
 }
 

@@ -202,13 +202,13 @@ pub fn Doc.drop_key(mut d: Doc, num: u32, key: str) -> bool {
 pub fn Doc.raw(d: Doc, s: Stream) -> Vec<u8> {
     match s.data {
         .Span { off, len } => d.data.view_of()[off..(off + len)].to_vec()
-        .Sealed { off, len, num, gen } => d.unseal(d.data.view_of()[off..(off + len)], num, gen)
+        .Sealed { off, len, num, gen, cipher } => d.unseal(d.data.view_of()[off..(off + len)], num, gen, cipher)
         .Owned(v) => v.clone()
     }
 }
 
-priv fn Doc.unseal(d: Doc, bytes: [u8], num: u32, gen: u32) -> Vec<u8> {
-    if d.handler is .Some(h) { h.decrypt(d.key, h.streams, num, gen, bytes) } else { bytes.to_vec() }
+priv fn Doc.unseal(d: Doc, bytes: [u8], num: u32, gen: u32, cipher: Cipher) -> Vec<u8> {
+    if d.handler is .Some(h) { h.decrypt(d.key, cipher, num, gen, bytes) } else { bytes.to_vec() }
 }
 
 priv fn Doc.parms(d: Doc, o: Obj) -> Parms {
@@ -242,7 +242,7 @@ pub fn Doc.filters(d: Doc, dict: Dict) -> Vec<str> {
 pub fn Doc.decode(d: Doc, s: Stream, limit: u64) -> Decoded fails { Error } {
     match s.data {
         .Span { off, len } => d.run_filters(s.dict, d.data.view_of()[off..(off + len)], limit)?
-        .Sealed { off, len, num, gen } => d.run_filters(s.dict, d.unseal(d.data.view_of()[off..(off + len)], num, gen), limit)?
+        .Sealed { off, len, num, gen, cipher } => d.run_filters(s.dict, d.unseal(d.data.view_of()[off..(off + len)], num, gen, cipher), limit)?
         .Owned(v) => d.run_filters(s.dict, v, limit)?
     }
 }

@@ -417,6 +417,62 @@ priv fn Doc.draw_value(mut d: Doc, f: Field, widget: u32, value: str) fails { Er
     let _ = d.set_key(widget, "AP", .Dict(move ap))
 }
 
+/// Draws a check box or radio button that has no appearance: its frame, and a mark when it is on.
+priv fn Doc.draw_box(mut d: Doc, f: Field, widget: u32) fails { Error } {
+    let x = if as_dict(d.at(widget)) is .Some(w) { w.to_owned() } else { return }
+    let area = if x.get("Rect") is .Some(r) { d.read_rect(r) ?? return } else { return }
+    let w = area.x1 - area.x0
+    let h = area.y1 - area.y0
+    if !(w > 0.5 && h > 0.5) { return }
+    let mk = if d.get_dict(x, "MK") is .Some(m) { m.to_owned() } else { Dict.new() }
+    let out = std.bytes.Bytes.new()
+    if push_color(mut out, d, mk, "BG", false) { push_rect(mut out, 0.0, 0.0, w, h); out.push_str("f ") }
+    let edge = if mk.has("BC") { 1.0 } else { 0.0 }
+    if d.get_dict(x, "BS") is .Some(bs) { edge = std.num.clamp(as_num(d.get(bs, "W")) ?? edge, 0.0, 20.0) }
+    if edge > 0.0 && push_color(mut out, d, mk, "BC", true) {
+        write_real(mut out, edge)
+        out.push_str(" w ")
+        push_rect(mut out, edge / 2.0, edge / 2.0, w - edge, h - edge)
+        out.push_str("S ")
+    }
+    let state = d.get_name(x, "AS")
+    let on = if state != "" { state != "Off" } else { (f.value ?? "Off") != "Off" }
+    let font: u32 = 0
+    if on {
+        let mark = if d.get(mk, "CA") is .Str(s) && s.len() == 1 { s[0] } else if (f.flags & RADIO) != 0 { 'l' } else { '4' }
+        let size = std.num.min(w, h) * 0.7
+        let y = Dict.new()
+        y.set("Type", .Name("Font"))
+        y.set("Subtype", .Name("Type1"))
+        y.set("BaseFont", .Name("ZapfDingbats"))
+        font = d.add(.Dict(move y))?
+        out.push_str("BT 0 g /ZaDb ")
+        write_real(mut out, size)
+        out.push_str(" Tf ")
+        write_real(mut out, (w - core_width(7, mark.to_u64()) * size) / 2.0)
+        out.push_byte(' ')
+        write_real(mut out, (h - size * 0.7) / 2.0)
+        out.push_str(" Td ")
+        write_string(mut out, [mark])
+        out.push_str(" Tj ET")
+    }
+    let form = Dict.new()
+    form.set("Type", .Name("XObject"))
+    form.set("Subtype", .Name("Form"))
+    form.set("BBox", Rect.new(0.0, 0.0, w, h).obj())
+    let res = Dict.new()
+    if font > 0 {
+        let fonts = Dict.new()
+        fonts.set("ZaDb", Obj.Ref { num: font, gen: 0 })
+        res.set("Font", .Dict(move fonts))
+    }
+    form.set("Resources", .Dict(move res))
+    let made = d.add_packed(move form, out.into_vec())?
+    let ap = Dict.new()
+    ap.set("N", Obj.Ref { num: made, gen: 0 })
+    let _ = d.set_key(widget, "AP", .Dict(move ap))
+}
+
 priv fn push_rect(mut out: std.bytes.Bytes, x: f64, y: f64, w: f64, h: f64) {
     for v in [x, y, w, h] { write_real(mut out, v); out.push_byte(' ') }
     out.push_str("re ")
@@ -491,6 +547,18 @@ priv fn Doc.appearance(d: Doc, x: Dict) -> Option<u32> {
 
 /// Flattens the fields of every page and drops the form itself.
 pub fn Doc.flatten_form(mut d: Doc) -> u64 fails { Error } {
+    // A field without an appearance is drawn by viewers. Without the form nobody would, so do it now.
+    for f in d.fields() {
+        for w in f.widgets {
+            if as_dict(d.at(w)) is .Some(x) { if x.has("AP") { continue } }
+            if f.kind == "Btn" && (f.flags & PUSH_BUTTON) == 0 { d.draw_box(f, w)? }
+            if f.kind != "Tx" && f.kind != "Ch" { continue }
+            let value = f.value ?? ""
+            let shown = value.clone()
+            for o in f.options { if o.value == value { shown = o.label.clone(); break } }
+            d.draw_value(f, w, shown)?
+        }
+    }
     let n: u64 = 0
     let list = d.pages.clone()
     for p in list { n += d.flatten(p, false)? }
