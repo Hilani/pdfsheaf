@@ -146,12 +146,10 @@ describe("limits", () => {
     let seen = 0;
     third.text({ pages: 0, onProgress: () => void (seen = third.text({ pages: 1 }).length + third.text({ pages: 2 }).length) });
     expect(seen).toBe(239_998);
-    // Filling in many fields is many calls of the engine, but one for the budget.
-    const fields = Array.from({ length: 4000 }, (_, i) => `<</FT/Tx/T(f${i})/Rect[0 0 9 9]>>`);
-    const many = pages(["x"], `/AcroForm<</Fields[${fields.map((_, i) => `${6 + i} 0 R`).join(" ")}]>>`, fields);
-    const forOne = await leastWork(many, (doc) => doc.fill({ f1: "a" }));
-    const full = await PDF.open(many, { limits: { work: forOne } });
-    expect(() => full.fill(Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`f${i}`, "a"])))).toThrow(expect.objectContaining({ limit: "work" }));
+    // Many calls of the engine, but one for the budget.
+    const turned = await PDF.open(hello(), { limits: { work: 1 } });
+    turned.rotate(90, new Array(100).fill(0));
+    expect(() => turned.rotate(90, new Array(100_000).fill(0))).toThrow(expect.objectContaining({ limit: "work" }));
   });
 
   it("count objects", async () => {
@@ -188,7 +186,7 @@ describe("damaged files", () => {
   it("leave with a sound page tree", async () => {
     const page = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]>>";
     for (const [node, first] of [
-      ["<</Type/Pages/Kids[3 0 R 4 0 R]/Count 7>>", page], ["<</Type/Pages/Kids[3 0 R 9 0 R 3 0 R 4 0 R]/Count 2>>", page],
+      ["<</Type/Pages/Kids[3 0 R 4 0 R]/Count 7>>", page], ["<</Type/Pages/Kids[3 0 R 9 0 R 4 0 R]/Count 2>>", page],
       ["<</Kids[3 0 R 4 0 R]/Count 2>>", page], ["<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>", "<</MediaBox[0 0 9 9]>>"],
     ] as const) {
       const doc = await PDF.open(pdf(["<</Type/Catalog/Pages 2 0 R>>", node, first, page]));

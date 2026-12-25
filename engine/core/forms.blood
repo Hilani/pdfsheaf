@@ -49,7 +49,7 @@ priv fn Doc.value_text(d: Doc, o: Obj) -> Option<str> {
 }
 
 /// The value of `key` on a field or the nearest field above it.
-priv fn Doc.inherited(d: Doc, num: u32, key: str) -> Option<view Obj> from { d } {
+pub fn Doc.inherited(d: Doc, num: u32, key: str) -> Option<view Obj> from { d } {
     let at = num
     for _ in 0..MAX_DEPTH {
         let x = as_dict(d.at(at)) ?? return .None
@@ -59,7 +59,7 @@ priv fn Doc.inherited(d: Doc, num: u32, key: str) -> Option<view Obj> from { d }
     .None
 }
 
-priv fn Doc.form(d: Doc) -> Option<view Dict> from { d } {
+pub fn Doc.form(d: Doc) -> Option<view Dict> from { d } {
     if d.root() is .Some(root) { return d.get_dict(root, "AcroForm") }
     .None
 }
@@ -144,13 +144,63 @@ priv fn Doc.widget_states(d: Doc, num: u32) -> Vec<str> {
 
 /// Sets a field by its full name, or by its last part when that is unique.
 pub fn Doc.fill(mut d: Doc, name: str, values: Vec<str>, draw: bool) fails { Error } {
+    d.fill_all([(name.clone(), values.clone())], draw, false)?
+}
+
+/// Sets many fields. With `strict`, a text that cannot be drawn is an error. All names are checked
+/// before the first field changes.
+pub fn Doc.fill_all(mut d: Doc, list: Vec<(str, Vec<str>)>, draw: bool, strict: bool) fails { Error } {
     let all = d.fields()
-    let hits: Vec<u64> = []
-    for i in 0..all.len() { if all[i].name == name { hits.push(i) } }
-    if hits.is_empty() { for i in 0..all.len() { if all[i].name.ends_with(".$name") { hits.push(i) } } }
-    if hits.is_empty() { fail .Argument("no form field named '$name'") }
-    if hits.len() > 1 && all[hits[0]].name != name { fail .Argument("several form fields end in '$name'; use the full name") }
-    for i in hits { d.fill_field(all[i], values, draw)? }
+    let by_name: Map<str, Vec<u64>> = Map.new()
+    for i in 0..all.len() {
+        // `a.b.c` can be called by that name, by `b.c` or by `c`.
+        let name: view str = all[i].name
+        let raw: [u8] = name
+        for at in 0..raw.len() {
+            if at > 0 && raw[at - 1] != '.' { continue }
+            let key = "${if at == 0 { "=" } else { "." }}${std.text.from_utf8_lossy(raw[at..])}"
+            let _ = by_name.update_or_insert(move key, { => [i] }, { mut list => list.push(i) })
+        }
+    }
+    let todo: Vec<(u64, u64)> = []
+    for k in 0..list.len() {
+        let name: view str = list[k].0
+        let none: Vec<u64> = []
+        let hits = by_name.lookup("=$name") ?? none.clone()
+        if hits.is_empty() {
+            hits = by_name.lookup(".$name") ?? none
+            if hits.len() > 1 { fail .Argument("several form fields end in '$name'; use the full name") }
+        }
+        if hits.is_empty() { fail .Argument("no form field named '$name'") }
+        for i in hits {
+            if strict && !d.can_draw(all[i], shown_value(all[i], list[k].1))? {
+                fail .Argument("the fonts of this form cannot draw the text for '$name', so it cannot become part of the page")
+            }
+            todo.push((i, k))
+        }
+    }
+    for t in todo { d.fill_field(all[t.0], list[t.1].1, draw)? }
+}
+
+/// What a text or choice field shows for its values.
+priv fn shown_value(f: Field, values: Vec<str>) -> str {
+    let shown = ""
+    for v in values {
+        if shown != "" { shown.push("\n") }
+        let label: str = v.clone()
+        for o in f.options { if o.value == v || o.label == v { label = o.label.clone(); break } }
+        shown.push(label)
+    }
+    shown
+}
+
+/// Whether the font of a field, or Helvetica, has every character of a text.
+priv fn Doc.can_draw(mut d: Doc, f: Field, text: str) -> bool fails { Error } {
+    if f.kind != "Tx" && f.kind != "Ch" { return true }
+    let da: Vec<u8> = []
+    if d.inherited(if f.widgets.is_empty() { f.num } else { f.widgets[0] }, "DA") is .Some(v) && v is .Str(s) { da = s.clone() }
+    else if d.form() is .Some(form) && d.get(form, "DA") is .Str(s) { da = s.clone() }
+    d.pick_pen(read_look(da).font, text)?.can_write(text)
 }
 
 priv fn Doc.fill_field(mut d: Doc, f: Field, values: Vec<str>, draw: bool) fails { Error } {
@@ -287,8 +337,6 @@ priv fn Doc.pick_pen(mut d: Doc, name: str, text: str) -> Pen fails { Error } {
     }
     let pen = d.make_pen("BpHelv", made)?
     if move pen is .Some(p) {
-        // Characters no simple font has: let the viewer draw the field itself.
-        if !p.can_write(text) { d.ask_for_appearances()? }
         return p
     }
     fail .Malformed("cannot make a font")
@@ -340,6 +388,12 @@ priv fn Doc.draw_value(mut d: Doc, f: Field, widget: u32, value: str) fails { Er
     let shown = if (f.flags & PASSWORD) != 0 && f.kind == "Tx" { "*".repeat(value.char_count()) } else { value.clone() }
     if !multi { shown = shown.replace("\r", " ").replace("\n", " ") }
     let pen = d.pick_pen(look.font, shown)?
+    if !pen.can_write(shown) {
+        // Characters no simple font has: let the viewer draw the field itself.
+        let _ = d.drop_key(widget, "AP")
+        d.ask_for_appearances()?
+        return
+    }
     let edge = if mk.has("BC") { 1.0 } else { 0.0 }
     if d.get_dict(x, "BS") is .Some(bs) { edge = std.num.clamp(as_num(d.get(bs, "W")) ?? edge, 0.0, 20.0) }
     let pad = std.num.max(edge * 2.0, 2.0)
@@ -498,14 +552,16 @@ pub fn Doc.flatten(mut d: Doc, num: u32, all: bool) -> u64 fails { Error } {
     // What to draw, and the matrix that puts it in place.
     let forms: Vec<u32> = []
     let places: Vec<[f64; 6]> = []
+    // The layer that each is on, or zero.
+    let layers: Vec<u32> = []
     let gone: u64 = 0
     for a in list {
         let x = if as_dict(d.resolve(a)) is .Some(y) { y.to_owned() } else { continue }
         let kind = d.get_name(x, "Subtype")
         if kind != "Widget" && (!all || kind == "Link") { keep.push(a.clone()); continue }
         gone += 1
-        // Hidden annotations disappear without being drawn.
-        if ((d.get_int(x, "F") ?? 0) & 2) != 0 { continue }
+        // Annotations that are hidden, or not for the screen, disappear without being drawn.
+        if ((d.get_int(x, "F") ?? 0) & (2 | 32)) != 0 { continue }
         let form = d.appearance(x) ?? continue
         let area = if x.get("Rect") is .Some(r) { d.read_rect(r) ?? continue } else { continue }
         let s = if as_dict(d.at(form)) is .Some(y) { y.to_owned() } else { continue }
@@ -519,15 +575,20 @@ pub fn Doc.flatten(mut d: Doc, num: u32, all: bool) -> u64 fails { Error } {
         let _ = d.set_key(form, "Type", .Name("XObject"))
         let _ = d.set_key(form, "Subtype", .Name("Form"))
         forms.push(form)
+        layers.push(ref_of(x, "OC") ?? 0)
         places.push([sx, 0.0, 0.0, sy, area.x0 - b.x0 * sx, area.y0 - b.y0 * sy])
     }
     if !forms.is_empty() {
         let names = d.add_resources(num, "XObject", "Bf", forms)?
         let draw = std.bytes.Bytes.new()
+        let marks: Map<u32, str> = Map.new()
+        for l in layers { if l != 0 && !marks.contains(l) { let name = d.add_resource(num, "Properties", "Bl", l)?; marks.insert(l, name) } }
         for i in 0..forms.len() {
+            let mark = marks.lookup(layers[i]) ?? ""
+            if mark != "" { draw.push_str("/OC /$mark BDC ") }
             draw.push_str("q ")
             for v in places[i] { write_real(mut draw, v); draw.push_byte(' ') }
-            draw.push_str("cm /${names[i]} Do Q\n")
+            draw.push_str("cm /${names[i]} Do Q${if mark != "" { " EMC" } else { "" }}\n")
         }
         d.wrap_content(num, [], draw.view_of())?
     }
@@ -547,16 +608,23 @@ priv fn Doc.appearance(d: Doc, x: Dict) -> Option<u32> {
 
 /// Flattens the fields of every page and drops the form itself.
 pub fn Doc.flatten_form(mut d: Doc) -> u64 fails { Error } {
-    // A field without an appearance is drawn by viewers. Without the form nobody would, so do it now.
+    // Viewers draw a field without an appearance, and every field when the form asks for it. Without
+    // the form nobody would, so do it now.
+    let ask = d.form() is .Some(form) && d.get(form, "NeedAppearances") is .Bool(b) && b
     for f in d.fields() {
+        let values = f.values.clone()
+        if values.is_empty() { values.push(if f.value is .Some(v) { v.clone() } else { "" }) }
+        let shown = shown_value(f, values)
+        // Checked once for each field, because it looks at every character.
+        let known: Option<bool> = .None
         for w in f.widgets {
-            if as_dict(d.at(w)) is .Some(x) { if x.has("AP") { continue } }
-            if f.kind == "Btn" && (f.flags & PUSH_BUTTON) == 0 { d.draw_box(f, w)? }
-            if f.kind != "Tx" && f.kind != "Ch" { continue }
-            let value = f.value ?? ""
-            let shown = value.clone()
-            for o in f.options { if o.value == value { shown = o.label.clone(); break } }
-            d.draw_value(f, w, shown)?
+            let has = as_dict(d.at(w)) is .Some(x) && x.has("AP")
+            if f.kind == "Btn" && (f.flags & PUSH_BUTTON) == 0 { if !has { d.draw_box(f, w)? }; continue }
+            if f.kind != "Tx" && f.kind != "Ch" || has && !ask { continue }
+            let able = known ?? d.can_draw(f, shown)?
+            known = .Some(able)
+            if able { d.draw_value(f, w, shown)? }
+            else if !has { fail .Unsupported("the fonts of this form cannot draw the text in '${f.name}', so it cannot become part of the page") }
         }
     }
     let n: u64 = 0

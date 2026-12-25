@@ -1,5 +1,6 @@
 /** One WebAssembly instance: its memory, its limits, and what happens when it stops. */
 
+import { fits } from "./check.js";
 import { ArgumentError, ClosedError, EngineError, InvalidPdfError, LimitError, PasswordError, PdfError, UnsupportedError } from "./errors.js";
 
 /** Must match `ABI_VERSION` in engine/cabi/abi.blood. */
@@ -40,11 +41,16 @@ export class Engine {
   #x: Exports | undefined;
   #failure: PdfError | undefined;
   #busy = false;
+  /** Characters of text that the operation has handed out so far. */
+  #given = 0;
+  readonly #most: number;
   readonly #budget: bigint;
   readonly #limits: EngineLimits;
 
   constructor(module: WebAssembly.Module, limits: EngineLimits) {
     this.#limits = limits;
+    // The text lands in the memory of JavaScript, which no limit of the engine covers. JavaScript cannot make a string of 2^29 characters.
+    this.#most = Math.min(limits.memory / 4, 2 ** 28);
     this.#budget = BigInt(Math.max(1, Math.round(limits.work))) * STEPS;
     let x: Exports;
     try {
@@ -98,6 +104,7 @@ export class Engine {
     const x = this.#alive();
     if (this.#busy) return operation();
     this.#busy = true;
+    this.#given = 0;
     x.work_left.value = this.#budget;
     x.memory_refused.value = 0;
     try {
@@ -110,12 +117,13 @@ export class Engine {
   /** Runs code of the caller in the middle of an operation. What it asks of the document is an operation of its own. */
   pause<T>(callback: () => T): T {
     const x = this.#alive();
-    const left = x.work_left.value;
+    const [left, given] = [x.work_left.value, this.#given];
     this.#busy = false;
     try {
       return callback();
     } finally {
       this.#busy = true;
+      this.#given = given;
       x.work_left.value = left;
     }
   }
@@ -177,10 +185,18 @@ export class Engine {
     // A byte order mark in the text of a page is text. Decoding must not eat it.
     const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
     let out = "";
-    this.#pieces(handle, this.#waiting(handle), (piece) => {
+    const size = this.#waiting(handle);
+    this.take(size, this.#most);
+    this.#pieces(handle, size, (piece) => {
       out += decoder.decode(piece, { stream: true });
     });
     return out + decoder.decode();
+  }
+
+  /** Counts text that is about to be handed out, and stops an operation that gives more than `most` bytes of it. */
+  take(size: number, most: number): void {
+    this.#given += Math.max(size, 0);
+    if (this.#given > most) throw new LimitError(`the call gives more than ${mib(most)} of text; ask for less at a time, or raise limits.memory`, "content");
   }
 
   /** `call` and `text` in one. */
@@ -268,6 +284,7 @@ export class Engine {
   }
 
   #invoke(name: string, handle: bigint, args: Arg[]): bigint {
+    fits(name, args);
     const flat: (number | bigint)[] = [handle];
     const taken: [number, number][] = [];
     for (const arg of args) {

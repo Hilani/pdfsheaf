@@ -17,9 +17,26 @@ pub fn Doc.strip(mut d: Doc, num: u32, text: bool, images: bool) fails { Error }
     let _ = d.drop_key(num, "Thumb")
 }
 
-/// Resources without the images, and with rewritten forms.
+/// Resources without the images, and with rewritten forms, patterns and masks.
 priv fn Doc.strip_resources(mut d: Doc, mut s: Stripper, res: Dict, depth: u64) -> Dict fails { Error } {
     let out = res.clone()
+    let patterns = if d.get_dict(res, "Pattern") is .Some(x) { x.to_owned() } else { Dict.new() }
+    for i in 0..patterns.items.len() {
+        if patterns.items[i].val is .Ref { num, .. } && d.at(num) is .Stream(_) {
+            patterns.items[i].val = Obj.Ref { num: d.strip_form(mut s, num, out, depth + 1)?, gen: 0 }
+        }
+    }
+    if patterns.len() > 0 { out.set("Pattern", .Dict(move patterns)) }
+    let states = if d.get_dict(res, "ExtGState") is .Some(x) { x.to_owned() } else { Dict.new() }
+    for i in 0..states.items.len() {
+        let state = if as_dict(d.resolve(states.items[i].val)) is .Some(x) { x.to_owned() } else { continue }
+        let mask = if d.get(state, "SMask") is .Dict(x) { x.clone() } else { continue }
+        let group = ref_of(mask, "G") ?? continue
+        mask.set("G", Obj.Ref { num: d.strip_form(mut s, group, out, depth + 1)?, gen: 0 })
+        state.set("SMask", .Dict(move mask))
+        states.items[i].val = .Dict(move state)
+    }
+    if states.len() > 0 { out.set("ExtGState", .Dict(move states)) }
     let objects = if d.get_dict(res, "XObject") is .Some(x) { x.to_owned() } else { return out }
     let kept = Dict.new()
     for e in objects.items {
@@ -68,18 +85,20 @@ priv fn Doc.strip_code(d: Doc, mut s: Stripper, src: [u8], res: Dict) -> Vec<u8>
     // Where the operands of the next operator begin.
     let from: u64 = 0
     let name = ""
+    // The first operand: of marked content, what it is.
+    let tag = ""
     while true {
         match move next_token(src, mut p, 0, false)? {
             .End => break
-            .Value(v) => if move v is .Name(n) { name = n.clone() }
+            .Value(v) => if move v is .Name(n) { name = n.clone(); if tag == "" { tag = n.clone() } }
             .Word { start, end } => {
                 let op = src[start..end]
                 let image = std.bytes.eq(op, b"BI")
                 if image { p = skip_inline_image(src, p) }
                 let shows = std.bytes.eq(op, b"Tj") || std.bytes.eq(op, b"TJ") || std.bytes.eq(op, b"'") || std.bytes.eq(op, b"\"")
                 let gone = image && s.images || shows && s.text || std.bytes.eq(op, b"Do") && !objects.has(name)
-                if s.text && std.bytes.eq(op, b"BDC") {
-                    // The properties of marked content can repeat the text.
+                if s.text && std.bytes.eq(op, b"BDC") && tag != "OC" {
+                    // The properties of marked content can repeat the text. Those of a layer say whether it is hidden.
                     out.push_bytes(b"/Span BMC\n")
                 } else if !gone {
                     out.push_bytes(src[skip_space(src, from)..p])
@@ -87,6 +106,7 @@ priv fn Doc.strip_code(d: Doc, mut s: Stripper, src: [u8], res: Dict) -> Vec<u8>
                 }
                 from = p
                 name = ""
+                tag = ""
             }
             _ => {}
         }

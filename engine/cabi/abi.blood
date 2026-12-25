@@ -244,13 +244,6 @@ priv fn mat_of(m: [f64]) -> bpypdf.Mat fails { bpypdf.Error } {
 /// draws it on top; bit 1 grows the page.
 @export("bpdf_stamp")
 pub fn c_stamp(h: u64, num: u32, other: u64, from: u32, look: [f64], flags: u32) -> i64 {
-    if h == other {
-        return with(h) { mut s => try {
-            let (m, state) = look_of(mut s, look)?
-            s.doc.stamp_own(num, from, m, (flags & 1) != 0, (flags & 2) != 0, state)?
-            []
-        } }
-    }
     with_two(h, other) { (mut s: Session, o: Session) -> Result<Vec<u8>, bpypdf.Error> => try {
         let (m, state) = look_of(mut s, look)?
         s.doc.stamp(num, o.doc, from, m, (flags & 1) != 0, (flags & 2) != 0, state)?
@@ -263,16 +256,6 @@ priv fn look_of(mut s: Session, look: [f64]) -> (bpypdf.Mat, u32) fails { bpypdf
     if look.len() != 7 { fail .Argument("a stamp needs a matrix and an opacity") }
     let state: u32 = if look[6] < 1.0 { s.doc.opacity_state(mut s.labels, look[6])? } else { 0 }
     (mat_of(look[..6])?, state)
-}
-
-@export("bpdf_transform")
-pub fn c_transform(h: u64, num: u32, matrix: [f64], flags: u32) -> i64 {
-    with(h) { mut s => try { s.doc.transform(num, mat_of(matrix)?, (flags & 1) != 0)?; [] } }
-}
-
-@export("bpdf_set_content")
-pub fn c_set_content(h: u64, num: u32, data: [u8]) -> i64 {
-    with(h) { mut s => try { s.doc.need_open()?; s.doc.set_content(num, data.to_vec())?; [] } }
 }
 
 // ---- Text ------------------------------------------------------------------------------------
@@ -328,13 +311,21 @@ pub fn c_attach(h: u64, name: [u8], data: [u8], mime: [u8], description: [u8]) -
 @export("bpdf_fields")
 pub fn c_fields(h: u64) -> i64 { with(h) { mut s => try { s.doc.need_open()?; bytes_of(std.json.encode(s.doc.fields())) } } }
 
-/// Sets a field. `values` is a JSON list of strings. Flag bit 0 draws the new value.
+/// Sets fields. `values` is a JSON list of lists: the name of a field and then its values. Flag bit 0
+/// draws the new values; bit 1 refuses text that cannot be drawn.
 @export("bpdf_fill")
-pub fn c_fill(h: u64, name: [u8], values: [u8], flags: u32) -> i64 {
+pub fn c_fill(h: u64, values: [u8], flags: u32) -> i64 {
     with(h) { mut s => try {
         s.doc.need_open()?
-        let list = std.json.decode<Vec<str>>(text(values)) ?? fail bpypdf.Error.Argument("values must be a JSON list of strings")
-        s.doc.fill(text(name), list, (flags & 1) != 0)?
+        let rows = std.json.decode<Vec<Vec<str>>>(text(values)) ?? fail bpypdf.Error.Argument("values must be a JSON list of lists of strings")
+        let list: Vec<(str, Vec<str>)> = []
+        for row in move rows {
+            if row.is_empty() { continue }
+            let own = move row
+            let name = own.try_remove(0) ?? ""
+            list.push((move name, move own))
+        }
+        s.doc.fill_all(list, (flags & 1) != 0, (flags & 2) != 0)?
         []
     } }
 }

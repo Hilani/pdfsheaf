@@ -246,7 +246,7 @@ describe("structure", () => {
     expect(turned.box("media")).toEqual({ x0: 0, y0: 0, x1: 612, y1: 792 });
     expect(turned.box("art")).toEqual(turned.box("crop"));
     doc.append(hello(), { pages: 0 });
-    expect(doc.page(3).label).toBe("A-8");
+    expect(doc.page(3).label).toBe("1"); // What it was where it came from
     expect(() => turned.box("x" as never)).toThrow(ArgumentError);
   });
 

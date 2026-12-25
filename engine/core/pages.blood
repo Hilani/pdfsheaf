@@ -34,7 +34,15 @@ pub fn Doc.list_pages(mut d: Doc) fails { Error } {
 /// Adds the pages at and below object `num` to `out`. False when this part of the tree has a fault.
 priv fn Doc.walk_pages(mut d: Doc, num: u32, parent: u32, depth: u64, above: Dict, mut seen: Vec<bool>, mut out: Vec<u32>) -> bool fails { Error } {
     let n = num.to_u64()
-    if depth > MAX_DEPTH || n >= seen.len() || seen[n] || out.len() >= MAX_PAGES { return false }
+    if depth > MAX_DEPTH || n >= seen.len() || out.len() >= MAX_PAGES { return false }
+    if seen[n] {
+        // A page that is listed twice is there twice. Here every page needs an object of its own.
+        if d.at(num) is .Dict(x) && is_named(x, "Type", "Page") && !x.has("Kids") && depth > 0 {
+            let same = x.clone()
+            out.push(d.add(.Dict(move same))?)
+        }
+        return false
+    }
     seen[n] = true
     let kids: Vec<u32> = []
     let is_node = false
@@ -113,7 +121,13 @@ priv const MAX_PLACE: f64 = 1.0e7
 pub fn Doc.page_box(d: Doc, num: u32, key: str) -> Rect {
     let .Some(x) = as_dict(d.at(num)) else { return LETTER }
     if x.get(key) is .Some(v) && d.read_rect(v) is .Some(r) && r.x1 > r.x0 && r.y1 > r.y0
-        && r.x0 > -MAX_PLACE && r.y0 > -MAX_PLACE && r.x1 < MAX_PLACE && r.y1 < MAX_PLACE { return r }
+        && r.x0 > -MAX_PLACE && r.y0 > -MAX_PLACE && r.x1 < MAX_PLACE && r.y1 < MAX_PLACE {
+        if key == "MediaBox" { return r }
+        // The other boxes end where the page ends (PDF 32000, 14.11.2).
+        let page = d.page_box(num, "MediaBox")
+        let cut = Rect { x0: std.num.max(r.x0, page.x0), y0: std.num.max(r.y0, page.y0), x1: std.num.min(r.x1, page.x1), y1: std.num.min(r.y1, page.y1) }
+        if cut.x1 > cut.x0 && cut.y1 > cut.y0 { return cut }
+    }
     match key {
         "MediaBox" => LETTER
         "CropBox" => d.page_box(num, "MediaBox")
@@ -152,13 +166,22 @@ pub fn Doc.add_blank(mut d: Doc, at: u64, w: f64, h: f64) -> u32 fails { Error }
     p.set("Resources", .Dict(Dict.new()))
     p.set("MediaBox", Rect.new(0.0, 0.0, w, h).obj())
     let num = d.add(.Dict(move p))?
-    d.insert_pages(at, [num])
+    let to = std.num.min(at, d.pages.len())
+    let marks = d.label_marks()
+    d.insert_pages(to, [num])
+    if !marks.is_empty() {
+        let all: Vec<LabelMark> = marks.view_of()[..to].to_vec()
+        all.push(LabelMark { prefix: "", style: "D", number: to + 1 })
+        for m in marks.view_of()[to..] { all.push(m.clone()) }
+        d.set_label_marks(all)?
+    }
     num
 }
 
 /// Rewrites the page tree as one flat node after pages were added, removed or moved.
 pub fn Doc.sync_pages(mut d: Doc) fails { Error } {
     if !d.moved { return }
+    d.trim_structure()
     let root = ref_of(d.trailer, "Root") ?? fail .Malformed("no document catalog")
     let tree = if d.root() is .Some(r) { ref_of(r, "Pages") ?? 0 } else { 0 }
     // In a damaged file it can lead nowhere, or to a page. Then the tree gets an object of its own.
@@ -327,6 +350,18 @@ pub fn Doc.set_pages(mut d: Doc, list: [u32]) fails { Error } {
         if !have.contains(n) { fail .Argument("object $n is not a page of this document") }
         if !seen.insert(n) { fail .Argument("page object $n is listed twice") }
     }
+    let labels = d.label_marks()
+    if !labels.is_empty() {
+        // A label belongs to its page and moves along with it.
+        let at: Map<u32, u64> = Map.new()
+        for i in 0..d.pages.len() { at.insert(d.pages[i], i) }
+        d.set_label_marks([labels[at.lookup(n) ?? 0].clone() for n in list])?
+    }
+    let gone: Vec<u32> = []
+    for p in d.pages { if !seen.contains(p) { gone.push(p) } }
     d.pages = list.to_vec()
     d.moved = true
+    if gone.is_empty() { return }
+    d.drop_annots(gone)
+    for p in gone { let _ = d.gone.insert(p) }
 }

@@ -24,6 +24,8 @@ pub struct Doc {
     pub pages: Vec<u32>
     /// `pages` changed, so the tree in the objects is out of date.
     pub moved: bool
+    /// Pages that were removed since the file was last written.
+    priv gone: Set<u32>
     /// Tells documents apart when objects are copied between them. The caller picks it.
     pub id: u64
     /// Goes up with every change, so copies made earlier are not reused.
@@ -61,7 +63,7 @@ pub struct Decoded { pub bytes: Vec<u8>, pub codec: str }
 pub fn Doc.empty() -> Doc {
     Doc {
         data: [], objs: [], nums: [], gens: [], index: [0], trailer: Dict.new(), version: "1.7", warnings: [],
-        encrypted: false, handler: .None, key: [], access: .None, pages: [], moved: false, id: 0,
+        encrypted: false, handler: .None, key: [], access: .None, pages: [], moved: false, gone: Set.new(), id: 0,
         edits: 0, max_stream: MAX_STREAM, max_objects: MAX_OBJ_NUM, lock: .None, rnd: Entropy.none(), imports: [], closed: Set.new(), folded: Set.new(), nil: .Null, waiting: [],
         rebuilt: false, work: 0, budget: 0,
     }

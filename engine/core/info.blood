@@ -278,6 +278,17 @@ pub fn Doc.child(mut d: Doc, num: u32, key: str, move fresh: Dict) -> u32 fails 
     made
 }
 
+/// An address as the format wants it: in ASCII, with other characters as `%C3%A5`.
+priv fn ascii_uri(uri: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(uri) {
+        if b > ' ' && b < 127 { out.push(b); continue }
+        out.push('%')
+        for half in [b >> 4, b & 15] { out.push(if half < 10 { '0' + half } else { 'A' + half - 10 }) }
+    }
+    out
+}
+
 /// Adds a bookmark as the last child of `parent`, or at the top level when that is zero.
 pub fn Doc.add_mark(mut d: Doc, parent: u32, title: [u8], move dest: Obj, uri: str, color: [f64; 3], flags: i64, open: bool) -> u32 fails { Error } {
     let up = parent
@@ -295,7 +306,7 @@ pub fn Doc.add_mark(mut d: Doc, parent: u32, title: [u8], move dest: Obj, uri: s
     if uri != "" {
         let a = Dict.new()
         a.set("S", .Name("URI"))
-        a.set("URI", text_obj(uri))
+        a.set("URI", .Str(ascii_uri(uri)))
         x.set("A", .Dict(move a))
     }
     if color[0] != 0.0 || color[1] != 0.0 || color[2] != 0.0 { x.set("C", .Array([num_obj(c) for c in color])) }
@@ -323,26 +334,58 @@ pub fn Doc.add_mark(mut d: Doc, parent: u32, title: [u8], move dest: Obj, uri: s
 
 // ---- Page labels -----------------------------------------------------------------------------
 
+/// How a page is labelled: the text in front, the style of the number, and the number.
+pub struct LabelMark { pub prefix: str, pub style: str, pub number: u64 }
+
 /// The label of every page, such as `iv` or `A-3`. Pages without a rule are numbered from 1.
 pub fn Doc.page_labels(d: Doc) -> Vec<str> {
-    let n = d.pages.len()
+    let marks = d.label_marks()
+    if marks.is_empty() { return ["${i + 1}" for i in 0..d.pages.len()] }
+    let out: Vec<str> = Vec.with_capacity(marks.len())
+    for m in marks {
+        let text = m.prefix.clone()
+        push_number(mut text, m.style, m.number)
+        out.push(move text)
+    }
+    out
+}
+
+/// The mark of every page, or an empty list when the document has no page labels.
+pub fn Doc.label_marks(d: Doc) -> Vec<LabelMark> {
     let rules: Vec<(u64, str, str, u64)> = []
     if d.root() is .Some(root) && root.get("PageLabels") is .Some(t) {
         let seen: Set<u32> = Set.new()
         d.walk_labels(t, 0, mut seen, mut rules)
     }
+    if rules.is_empty() { return [] }
     rules.sort_by_key { r => r.0 }
-    let out: Vec<str> = Vec.with_capacity(n)
+    let out: Vec<LabelMark> = Vec.with_capacity(d.pages.len())
     let r: u64 = 0
-    for i in 0..n {
+    for i in 0..d.pages.len() {
         while r < rules.len() && rules[r].0 <= i { r += 1 }
-        if r == 0 { out.push("${i + 1}"); continue }
-        let rule = rules[r - 1].clone()
-        let text = rule.1.clone()
-        push_number(mut text, rule.2, rule.3 + (i - rule.0))
-        out.push(move text)
+        out.push(if r == 0 { LabelMark { prefix: "", style: "D", number: i + 1 } } else {
+            LabelMark { prefix: rules[r - 1].1.clone(), style: rules[r - 1].2.clone(), number: rules[r - 1].3 + (i - rules[r - 1].0) }
+        })
     }
     out
+}
+
+/// Writes the page labels: one rule for each run of pages that count on.
+pub fn Doc.set_label_marks(mut d: Doc, marks: Vec<LabelMark>) fails { Error } {
+    let nums: Vec<Obj> = []
+    for i in 0..marks.len() {
+        let m: view LabelMark = marks[i]
+        if i > 0 && marks[i - 1].prefix == m.prefix && marks[i - 1].style == m.style && marks[i - 1].number + 1 == m.number { continue }
+        let rule = Dict.new()
+        if m.style != "" { rule.set("S", .Name(m.style.clone())) }
+        if m.prefix != "" { rule.set("P", text_obj(m.prefix)) }
+        if m.number != 1 { rule.set("St", .Int(m.number.to_i64())) }
+        nums.push(.Int(i.to_i64()))
+        nums.push(.Dict(move rule))
+    }
+    let tree = Dict.new()
+    tree.set("Nums", .Array(move nums))
+    let _ = d.set_key(d.root_num()?, "PageLabels", .Dict(move tree))
 }
 
 priv fn Doc.walk_labels(d: Doc, node: Obj, depth: u64, mut seen: Set<u32>, mut out: Vec<(u64, str, str, u64)>) {
@@ -425,6 +468,10 @@ priv fn Doc.read_file_spec(d: Doc, spec: Obj, key: str, mut seen: Set<u32>, mut 
 
 /// Embeds a file and returns the object number of its file specification.
 pub fn Doc.attach(mut d: Doc, name: str, data: [u8], mime: str, description: str) -> u32 fails { Error } {
+    let names = d.child(d.root_num()?, "Names", Dict.new())?
+    let list = if as_dict(d.at(names)) is .Some(x) && x.get("EmbeddedFiles") is .Some(t) { d.name_tree(t) } else { [] }
+    let key = text_bytes(name)
+    for e in list { if e.0 == key { fail .Argument("there is already an attachment with the name '$name'") } }
     let s = Dict.new()
     s.set("Type", .Name("EmbeddedFile"))
     if mime != "" { let raw: [u8] = mime; s.set("Subtype", .Name(escape_name(raw))) }
@@ -443,9 +490,7 @@ pub fn Doc.attach(mut d: Doc, name: str, data: [u8], mime: str, description: str
     if description != "" { spec.set("Desc", text_obj(description)) }
     spec.set("EF", .Dict(move ef))
     let num = d.add(.Dict(move spec))?
-    let names = d.child(d.root_num()?, "Names", Dict.new())?
-    let list = if as_dict(d.at(names)) is .Some(x) && x.get("EmbeddedFiles") is .Some(t) { d.name_tree(t) } else { [] }
-    list.push((text_bytes(name), Obj.Ref { num, gen: 0 }))
+    list.push((move key, Obj.Ref { num, gen: 0 }))
     let _ = d.set_key(names, "EmbeddedFiles", .Dict(name_node(move list)))
     num
 }

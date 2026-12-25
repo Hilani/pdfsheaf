@@ -1,4 +1,5 @@
-import { Core, type RawInfo, asBytes, fillLimits, openIn, readInput } from "./core.js";
+import { callback, maybe, options as given, text as str } from "./check.js";
+import { Core, type RawInfo, asBytes, fillLimits, openIn, preparePassword, readInput } from "./core.js";
 import type { Engine } from "./engine.js";
 import { ArgumentError, PdfError } from "./errors.js";
 import { type Matrix, boundsOf, chain, invert, placeAt, toDisplay, turn, zoom } from "./geometry.js";
@@ -24,7 +25,7 @@ const INFO_KEYS = {
   created: "CreationDate", modified: "ModDate",
 } as const;
 
-const FIELD_TYPES: Record<string, FormField["type"]> = { Tx: "text", Ch: "choice", Sig: "signature" };
+const FIELD_TYPES = new Map<string, FormField["type"]>([["Tx", "text"], ["Ch", "choice"], ["Sig", "signature"]]);
 const RADIO = 1 << 15;
 const PUSH_BUTTON = 1 << 16;
 
@@ -52,30 +53,34 @@ export class PDF {
   // ---- Opening -------------------------------------------------------------------------------
 
   /** Opens a file. Encrypted files need `password`, unless they open without one. The input is not changed. */
-  static async open(input: PdfInput, options: OpenOptions = {}): Promise<PDF> {
-    const limits = fillLimits(options.limits);
+  static async open(input: PdfInput, options?: OpenOptions): Promise<PDF> {
+    const { password, ...rest } = given(options);
+    const limits = fillLimits(rest.limits);
     const [module, pieces] = await Promise.all([getModule(), readInput(input, limits.input)]);
-    return new PDF(Core.start(module, limits, (engine) => openIn(engine, pieces, options.password)));
+    return new PDF(Core.start(module, limits, (engine) => openIn(engine, pieces, password)));
   }
 
   /** Makes a document without pages. */
-  static async create(options: { limits?: Limits } = {}): Promise<PDF> {
-    const module = await getModule();
-    return new PDF(Core.start(module, fillLimits(options.limits), (engine) => engine.create()));
+  static async create(options?: { limits?: Limits }): Promise<PDF> {
+    const limits = fillLimits(given(options).limits);
+    return new PDF(Core.start(await getModule(), limits, (engine) => engine.create()));
   }
 
   /** Puts documents one after the other into a new one. */
   static async merge(
     parts: Iterable<PdfInput | PDF | MergePart>,
-    options: { limits?: Limits; onProgress?: Progress } = {},
+    options?: { limits?: Limits; onProgress?: Progress },
   ): Promise<PDF> {
+    if (typeof parts !== "object" || parts === null || !(Symbol.iterator in parts) || asBytes(parts)) throw new ArgumentError("merge needs a list of files");
+    const { onProgress } = given(options);
+    callback(onProgress, "onProgress");
     const list = [...parts];
-    const out = await PDF.create(options);
+    const out = await PDF.create(given(options));
     try {
       for (const [i, part] of list.entries()) {
         const { file, ...how } = typeof part === "object" && part !== null && "file" in part ? part : { file: part };
         out.append(file instanceof PDF ? file : await collect(file, out.#core.limits.input), how);
-        options.onProgress?.(i + 1, list.length);
+        onProgress?.(i + 1, list.length);
       }
     } catch (error) {
       out.close();
@@ -97,6 +102,7 @@ export class PDF {
 
   /** Page `index`, counted from 0. */
   page(index: number): Page {
+    if (typeof index !== "number") throw new ArgumentError("a page number must be a number");
     const [i] = this.#core.select(index) as [number];
     return this.#page(this.#core.pages[i] as number);
   }
@@ -116,23 +122,28 @@ export class PDF {
   }
 
   /** The text of the pages, in the order in which it is drawn. */
-  text(options: TextOptions & { pages?: PageSelection; separator?: string; onProgress?: Progress } = {}): string {
-    const nums = this.#nums(options.pages);
+  text(options?: TextOptions & { pages?: PageSelection; separator?: string; onProgress?: Progress }): string {
+    const { pages, layout, separator = "\n\n", onProgress } = given(options);
+    callback(onProgress, "onProgress");
+    str(separator, "separator");
+    const nums = this.#nums(pages);
     const out: string[] = [];
     this.#core.engine.spend(() => {
       for (const [i, num] of nums.entries()) {
-        out.push(this.#core.engine.callText("text", this.#core.handle, num, options.layout ? 1 : 0));
-        this.#report(options.onProgress, i + 1, nums.length);
+        out.push(this.#core.engine.callText("text", this.#core.handle, num, layout ? 1 : 0));
+        this.#report(onProgress, i + 1, nums.length);
       }
     });
-    return out.join(options.separator ?? "\n\n");
+    return out.join(separator);
   }
 
   /** Finds text. Upper and lower case count as the same, and white space matches any white space, line ends included. */
-  search(query: string, options: SearchOptions = {}): SearchHit[] {
-    if (typeof query !== "string") throw new ArgumentError("the search text must be a string");
+  search(query: string, wanted?: SearchOptions): SearchHit[] {
+    const options = given(wanted);
+    str(query, "the search text");
+    callback(options.onProgress, "onProgress");
     const limit = options.limit ?? 1000;
-    if (!(limit >= 0)) throw new ArgumentError("limit must not be negative");
+    if (typeof limit !== "number" || !(limit >= 0)) throw new ArgumentError("limit must not be negative");
     const pages = this.#core.select(options.pages);
     const { engine, handle } = this.#core;
     const hits: SearchHit[] = [];
@@ -206,7 +217,7 @@ export class PDF {
         options: { value: string; label: string }[]; states: string[]; pages: number[]; tooltip: string;
       }[]
     >("fields").map((f) => {
-      const type = FIELD_TYPES[f.kind] ?? (f.flags & PUSH_BUTTON ? "button" : f.flags & RADIO ? "radio" : "checkbox");
+      const type = FIELD_TYPES.get(f.kind) ?? (f.flags & PUSH_BUTTON ? "button" : f.flags & RADIO ? "radio" : "checkbox");
       return {
         name: f.name,
         type,
@@ -238,7 +249,9 @@ export class PDF {
    * Copies pages of another document into this one, with links, form fields and bookmarks. The source is a `PDF`, or the bytes of a file.
    * Returns the new pages.
    */
-  append(source: PDF | Uint8Array | ArrayBuffer | ArrayBufferView | readonly Uint8Array[], options: AppendOptions = {}): Page[] {
+  append(source: PDF | Uint8Array | ArrayBuffer | ArrayBufferView | readonly Uint8Array[], wanted?: AppendOptions): Page[] {
+    const options = given(wanted);
+    const title = maybe(options.title, "title");
     const core = this.#core;
     const count = core.pages.length;
     const at = options.at ?? count;
@@ -248,7 +261,7 @@ export class PDF {
       if (list.length === 0) return [];
       const flags = (options.bookmarks === false ? 0 : 1) | (options.title === undefined ? 0 : 2);
       return JSON.parse(
-        core.engine.callText("append", core.handle, handle, BigUint64Array.from(list, BigInt), BigInt(at), options.title ?? "", flags),
+        core.engine.callText("append", core.handle, handle, BigUint64Array.from(list, BigInt), BigInt(at), title, flags),
       ) as number[];
     });
     core.pagesChanged();
@@ -257,10 +270,11 @@ export class PDF {
 
   /** Adds an empty page. The size is in points; A4 is 595 by 842. Default: at the end. */
   addBlankPage(size: { width: number; height: number }, at?: number): Page {
+    const { width, height } = given(size, "the size");
     const count = this.pageCount;
     const to = at ?? count;
     if (!Number.isInteger(to) || to < 0 || to > count) throw new ArgumentError(`cannot insert at ${to}: the document has ${count} pages`);
-    const num = Number(this.#core.change("add_blank", BigInt(to), size.width, size.height));
+    const num = Number(this.#core.change("add_blank", BigInt(to), width, height));
     this.#core.pagesChanged();
     return this.#page(num);
   }
@@ -268,10 +282,21 @@ export class PDF {
   /** Copies pages into a new document, in the given order. */
   extract(pages: PageSelection): PDF {
     const core = this.#core;
+    if (pages === undefined) throw new ArgumentError("extract needs page numbers");
     const list = core.select(pages);
-    const out = new PDF(Core.start(core.module, core.limits, (engine) => engine.create()));
+    // The new document is made next to this one, and only its own bytes go to an engine of their own.
+    const { engine } = core;
+    const out = new PDF(engine.spend(() => {
+      const made = engine.create();
+      try {
+        engine.callText("append", made, core.handle, BigUint64Array.from(list, BigInt), 0n, "", 1);
+        engine.call("save", made, 0, "", "", 0n, "");
+        return Core.start(core.module, core.limits, (other) => other.openFrom(engine, made));
+      } finally {
+        if (engine.usable) engine.drop(made);
+      }
+    }));
     try {
-      out.append(this, { pages: list });
       const info = this.#core.value<{ at?: unknown }>(0, "Info");
       if (info?.at) out.setMetadata(this.metadata());
     } catch (error) {
@@ -320,6 +345,7 @@ export class PDF {
 
   /** Takes pages out. */
   remove(pages: PageSelection): void {
+    if (pages === undefined) throw new ArgumentError("remove needs page numbers");
     const gone = new Set(this.#core.select(pages));
     this.#setPages(this.#core.select(undefined).filter((i) => !gone.has(i)));
   }
@@ -337,15 +363,17 @@ export class PDF {
    * Draws a page of another document onto pages of this one: a letterhead, a logo or a watermark. The page is drawn as it is displayed,
    * so a rotated page needs no extra care.
    */
-  stamp(source: PDF | Uint8Array | ArrayBuffer | ArrayBufferView | readonly Uint8Array[], options: StampOptions = {}): void {
+  stamp(source: PDF | Uint8Array | ArrayBuffer | ArrayBufferView | readonly Uint8Array[], wanted?: StampOptions): void {
+    const options = given(wanted);
     const core = this.#core;
     const nums = this.#nums(options.pages);
     const opacity = opacityOf(options);
     const scale = options.scale ?? 1;
-    if (scale !== "fit" && !(scale > 0)) throw new ArgumentError("scale must be a number above 0, or \"fit\"");
-    const own = source === this;
+    if (scale !== "fit" && !(typeof scale === "number" && scale > 0 && scale < 1e6)) throw new ArgumentError("scale must be a number above 0, or \"fit\"");
+    const sourcePage = options.sourcePage ?? 0;
+    if (typeof sourcePage !== "number") throw new ArgumentError("sourcePage must be a page number");
     const draw = (handle: bigint, pages: readonly number[]): void => {
-      const [from] = selectFrom(options.sourcePage ?? 0, pages.length) as [number];
+      const [from] = selectFrom(sourcePage, pages.length) as [number];
       const page = pages[from] as number;
       const box = rectOf(JSON.parse(core.engine.callText("box", handle, page, "CropBox")));
       const upright = toDisplay(box, rotationIn(core, handle, page));
@@ -363,10 +391,7 @@ export class PDF {
         this.#report(options.onProgress, i + 1, nums.length);
       }
     };
-    if (own) {
-      core.version++;
-      core.engine.spend(() => draw(core.handle, core.pages));
-    } else this.#withSource(source, options.password, draw);
+    this.#withSource(source, options.password, draw);
   }
 
   /**
@@ -375,19 +400,20 @@ export class PDF {
    * The standard fonts only have Western European characters. Others, such as Arabic or Chinese, are an `ArgumentError`. For those, make a
    * page with the text elsewhere and use `stamp`.
    */
-  label(text: string | ((page: Page, index: number) => string), options: LabelOptions = {}): void {
+  label(text: string | ((page: Page, index: number) => string), wanted?: LabelOptions): void {
+    const options = given(wanted);
     const core = this.#core;
     const nums = this.#nums(options.pages);
     const font = FONTS.indexOf(options.font ?? "Helvetica");
     if (font < 0) throw new ArgumentError(`there is no standard font "${String(options.font)}"; the choice is ${FONTS.join(", ")}`);
     const size = options.size ?? 12;
-    if (!(size > 0)) throw new ArgumentError("the font size must be above 0");
+    if (typeof size !== "number" || !(size > 0 && size < 1e6)) throw new ArgumentError("the font size must be a number above 0");
     const color = colorOf(options.color ?? [0, 0, 0]);
     const opacity = opacityOf(options);
     // Every text is checked before the first page changes.
     const lines = nums.map((num) => {
       const line = typeof text === "function" ? text(this.#page(num), core.indexOf(num)) : text;
-      if (typeof line !== "string") throw new ArgumentError("the text of a label must be a string");
+      str(line, "the text of a label");
       if (/[\r\n]/.test(line)) throw new ArgumentError("a label is one line; call label() again for the next one");
       return line;
     });
@@ -421,19 +447,22 @@ export class PDF {
    * Changes the metadata. A viewer may prefer the XMP copy of these values, which would now be out of date. So the XMP metadata is removed,
    * unless you set `keepXmp`.
    */
-  setMetadata(changes: MetadataChanges, options: { keepXmp?: boolean } = {}): void {
+  setMetadata(wanted: MetadataChanges, options?: { keepXmp?: boolean }): void {
+    const changes = given(wanted, "the metadata");
+    const { keepXmp = false } = given(options);
     const core = this.#core;
     const list: [string, string | null][] = [];
     for (const [ours, pdf] of Object.entries(INFO_KEYS) as [keyof typeof INFO_KEYS, string][]) {
       const value = changes[ours];
       if (value === undefined) continue;
       if (value !== null && (ours === "created" || ours === "modified")) {
-        if (!(value instanceof Date) || Number.isNaN(value.getTime())) throw new ArgumentError(`${ours} must be a valid Date`);
+        const year = value instanceof Date ? value.getUTCFullYear() : Number.NaN;
+        if (!(value instanceof Date) || !(year >= 0 && year <= 9999)) throw new ArgumentError(`${ours} must be a valid Date`);
         list.push([pdf, pdfDate(value)]);
       } else if (value === null || typeof value === "string") list.push([pdf, value as string | null]);
       else throw new ArgumentError(`${ours} must be a string`);
     }
-    for (const [name, value] of Object.entries(changes.custom ?? {})) {
+    for (const [name, value] of Object.entries(given(changes.custom, "custom"))) {
       if (name === "") throw new ArgumentError("a metadata entry needs a name");
       if (value !== null && typeof value !== "string") throw new ArgumentError(`the metadata entry ${name} must be a string`);
       list.push([pdfName(name), value]);
@@ -450,19 +479,26 @@ export class PDF {
       }
       const has = new Set(core.texts(0, "Info").map(([name]) => name));
       for (const [name, value] of list) {
-        if (value !== null) core.change("set", info[0], name, pdfString(value));
+        // The one entry that is not text.
+        if (name === "Trapped" && /^(?:True|False|Unknown)$/.test(value ?? "")) core.change("set", info[0], name, `/${value}`);
+        else if (value !== null) core.change("set", info[0], name, pdfString(value));
         else if (has.has(name)) core.change("remove", info[0], name);
       }
-      if (!options.keepXmp && core.value(0, "Root/Metadata") !== undefined) core.change("remove", this.#root(), "Metadata");
+      if (!keepXmp && core.value(0, "Root/Metadata") !== undefined) core.change("remove", this.#root(), "Metadata");
     });
   }
 
   /** Adds a bookmark at the end of its level and returns its `id`. */
-  addBookmark(title: string, target: NewBookmark = {}): number {
+  addBookmark(title: string, wanted?: NewBookmark): number {
+    const target = given(wanted);
+    str(title, "the title");
+    const url = maybe(target.url, "url");
+    const parent = target.parent ?? 0;
+    if (!Number.isInteger(parent) || parent < 0) throw new ArgumentError("parent must be the id of a bookmark");
     if (target.page !== undefined && target.url !== undefined) throw new ArgumentError("a bookmark leads to a page or to a web address, not to both");
     const dest = target.page === undefined ? "" : `[${this.page(target.page).object} 0 R /Fit]`;
     const flags = (target.italic ? 1 : 0) | (target.bold ? 2 : 0) | (target.open === false ? 0 : 4);
-    return Number(this.#core.change("add_outline", target.parent ?? 0, title, dest, target.url ?? "", new Float64Array(3), flags));
+    return Number(this.#core.change("add_outline", parent, title, dest, url, new Float64Array(3), flags));
   }
 
   /** Removes every bookmark. */
@@ -470,38 +506,53 @@ export class PDF {
     if (this.#core.value(0, "Root/Outlines") !== undefined) this.#core.change("remove", this.#root(), "Outlines");
   }
 
-  attach(name: string, data: Uint8Array | ArrayBuffer | ArrayBufferView | string, options: { type?: string; description?: string } = {}): void {
-    if (name === "") throw new ArgumentError("an attachment needs a name");
+  attach(name: string, data: Uint8Array | ArrayBuffer | ArrayBufferView | string, options?: { type?: string; description?: string }): void {
+    const { type, description } = given(options);
+    if (str(name, "the name") === "") throw new ArgumentError("an attachment needs a name");
     const bytes = typeof data === "string" ? new TextEncoder().encode(data) : asBytes(data);
     if (!bytes) throw new ArgumentError("the content of an attachment must be bytes or text");
-    this.#core.change("attach", name, bytes, options.type ?? "", options.description ?? "");
+    this.#core.change("attach", name, bytes, maybe(type, "type"), maybe(description, "description"));
   }
 
   /**
    * Fills in form fields by name. The last part of a name is enough when it is unique. `true` and `false` set check boxes.
    * Every name is checked before the first field changes. With `flatten`, the values become part of the page and nobody can change them.
    */
-  fill(values: Record<string, FieldValue>, options: { flatten?: boolean } = {}): void {
+  fill(values: Record<string, FieldValue>, options?: { flatten?: boolean }): void {
+    const { flatten = false } = given(options);
     const core = this.#core;
     const fields = this.fields();
+    const named = new Map<string, FormField[]>();
+    const ends = new Map<string, FormField[]>();
+    const add = (to: typeof named, key: string, field: FormField): void => void (to.get(key)?.push(field) ?? to.set(key, [field]));
+    const wanted = new Set(Object.keys(given(values, "the values")));
+    for (const field of fields) {
+      add(named, field.name, field);
+      for (let at = field.name.indexOf("."); at >= 0; at = field.name.indexOf(".", at + 1)) {
+        // Only the endings that somebody asks for: names can be long and full of dots.
+        const end = field.name.length - at < 1000 ? field.name.slice(at + 1) : "";
+        if (wanted.has(end)) add(ends, end, field);
+      }
+    }
     const todo = Object.entries(values).map(([name, value]) => {
-      const exact = fields.filter((f) => f.name === name);
-      const hits = exact.length > 0 ? exact : fields.filter((f) => f.name.endsWith(`.${name}`));
+      const exact = named.get(name) ?? [];
+      const hits = exact.length > 0 ? exact : (ends.get(name) ?? []);
       const [field] = hits;
       if (!field) throw new ArgumentError(`there is no form field "${name}"${fields.length ? `; the document has: ${listOf(fields.map((f) => f.name))}` : ""}`);
       if (exact.length === 0 && hits.length > 1) throw new ArgumentError(`several form fields end in "${name}"; use the full name`);
-      return [field.name, JSON.stringify(valuesFor(field, value))] as const;
+      return [field.name, ...valuesFor(field, value)];
     });
     core.engine.spend(() => {
-      for (const [name, list] of todo) core.change("fill", name, list, 1);
-      if (options.flatten) this.flatten();
+      core.change("fill", JSON.stringify(todo), flatten ? 3 : 1);
+      if (flatten) this.flatten();
     });
   }
 
   /** Makes form fields part of the page, and removes the form. With `annotations`, notes, stamps and highlights too, but no links. */
-  flatten(options: { annotations?: boolean } = {}): void {
+  flatten(options?: { annotations?: boolean }): void {
+    const { annotations = false } = given(options);
     this.#core.engine.spend(() => {
-      if (options.annotations) for (const num of this.#core.pages) this.#core.change("flatten", num, 1);
+      if (annotations) for (const num of this.#core.pages) this.#core.change("flatten", num, 1);
       this.#core.change("flatten", 0, 0);
     });
   }
@@ -511,7 +562,8 @@ export class PDF {
    *
    * This lowers the risk of opening a file. It does not make a file safe: an image or font that attacks a bug in a viewer stays.
    */
-  clean(options: CleanOptions = {}): { kind: string; count: number }[] {
+  clean(wanted?: CleanOptions): { kind: string; count: number }[] {
+    const options = given(wanted);
     const on = (value: boolean | undefined, or: boolean, bit: number): number => ((value ?? or) ? bit : 0);
     const what = on(options.scripts, true, 1) | on(options.actions, true, 2) | on(options.files, true, 4) | on(options.media, true, 8)
       | on(options.links, false, 16) | on(options.metadata, false, 32);
@@ -526,20 +578,25 @@ export class PDF {
    * Nobody independent has audited the encryption code, and its timing depends on the data. Do not use it where an attacker can measure
    * how long it takes.
    */
-  encrypt(options: EncryptOptions): void {
+  encrypt(wanted: EncryptOptions): void {
     this.#core.engine.check();
-    const user = options.userPassword ?? "";
-    const owner = options.ownerPassword ?? "";
+    const options = given(wanted);
+    const user = maybe(options.userPassword, "userPassword");
+    const owner = maybe(options.ownerPassword, "ownerPassword");
     if (user === "" && owner === "") throw new ArgumentError("encryption needs a user password, an owner password or both");
-    const limits = Object.values(options.permissions ?? {}).includes(false);
+    const permissions = given(options.permissions, "permissions");
+    for (const name of Object.keys(permissions)) {
+      if (!PERMISSION_BITS.some(([known]) => known === name)) throw new ArgumentError(`there is no permission "${name}"; the names are ${PERMISSION_BITS.map(([n]) => n).join(", ")}`);
+    }
+    const limits = Object.values(permissions).includes(false);
     if (limits && (owner === "" || owner === user)) {
       throw new ArgumentError("permissions need an owner password that differs from the user password, or everyone can change them");
     }
     for (const password of [user, owner]) {
-      if (passwordBytes(password).length > 127) throw new ArgumentError("a password can have 127 bytes at most");
+      if (preparePassword(password).length > 127) throw new ArgumentError("a password can have 127 bytes at most");
     }
     getRandom(new Uint8Array(1));
-    this.#core.lock = { ...options };
+    this.#core.lock = { userPassword: user, ownerPassword: owner, permissions: { ...permissions } };
   }
 
   /**
@@ -554,7 +611,8 @@ export class PDF {
   // ---- Saving --------------------------------------------------------------------------------
 
   /** The finished file. Objects that nothing uses are left out. */
-  save(options: SaveOptions = {}): Uint8Array<ArrayBuffer> {
+  save(wanted?: SaveOptions): Uint8Array<ArrayBuffer> {
+    const options = given(wanted);
     const core = this.#core;
     if (options.dedupe) core.change("dedupe");
     const lock = core.lock;
@@ -566,7 +624,7 @@ export class PDF {
     let bits = 0xfffff0c0 | 0;
     for (const [name, bit] of PERMISSION_BITS) if (lock.permissions?.[name] !== false) bits |= bit;
     const seed = getRandom(new Uint8Array(32));
-    return core.bytes("save", compact | 2, passwordBytes(user), passwordBytes(owner), BigInt(bits), seed);
+    return core.bytes("save", compact | 2, preparePassword(user), preparePassword(owner), BigInt(bits), seed);
   }
 
   /** Frees the memory now. Without it, the garbage collector does so later. Calling it twice is fine. */
@@ -624,9 +682,10 @@ export class PDF {
     const core = this.#core;
     return core.engine.spend(() => {
       if (source instanceof PDF) {
-        const handle = core.guest(source.#core);
-        core.version++;
-        return use(handle, pagesIn(core.engine, handle));
+        return core.withGuest(source.#core, (handle) => {
+          core.version++;
+          return use(handle, pagesIn(core.engine, handle));
+        });
       }
       const pieces = Array.isArray(source) ? (source as readonly Uint8Array[]) : [asBytes(source)];
       if (!pieces.every((p) => p instanceof Uint8Array)) throw new ArgumentError("the source must be a PDF or the bytes of a file");
@@ -699,13 +758,16 @@ export class Page {
 
   /** Sets the part of the page that viewers show. What is outside stays in the file. */
   crop(box: Rect): void {
-    const list = [box.x0, box.y0, box.x1, box.y1];
-    if (!list.every(Number.isFinite) || !(box.x1 > box.x0) || !(box.y1 > box.y0)) throw new ArgumentError("a crop box needs x0 below x1 and y0 below y1");
+    const { x0, y0, x1, y1 } = given(box, "the box");
+    const list = [x0, y0, x1, y1];
+    if (!list.every((v) => Number.isFinite(v) && Math.abs(v) < 1e7) || !(x1 - x0 >= 0.01) || !(y1 - y0 >= 0.01)) throw new ArgumentError("a crop box needs x0 below x1 and y0 below y1");
+    const page = this.box("media");
+    if (!(x0 < page.x1 && x1 > page.x0 && y0 < page.y1 && y1 > page.y0)) throw new ArgumentError("the crop box is outside the page");
     this.#core.change("set", this.#here(), "CropBox", `[${list.map((v) => v.toFixed(4)).join(" ")}]`);
   }
 
-  text(options: TextOptions = {}): string {
-    return this.#core.text("text", this.#here(), options.layout ? 1 : 0);
+  text(options?: TextOptions): string {
+    return this.#core.text("text", this.#here(), given(options).layout ? 1 : 0);
   }
 
   /** The words with their boxes, in drawing order. */
@@ -720,9 +782,9 @@ export class Page {
     }));
   }
 
-  search(query: string, options: Omit<SearchOptions, "pages" | "onProgress"> = {}): SearchHit[] {
+  search(query: string, options?: Omit<SearchOptions, "pages" | "onProgress">): SearchHit[] {
     this.#here();
-    return this.document.search(query, { ...options, pages: this.index });
+    return this.document.search(query, { ...given(options), pages: this.index });
   }
 
   images(): PageImage[] {
@@ -741,10 +803,16 @@ export class Page {
   }
 
   /** Marks places on the page, such as the `rects` of a search hit. */
-  highlight(rects: Rect | readonly Rect[], options: HighlightOptions = {}): void {
+  highlight(rects: Rect | readonly Rect[], wanted?: HighlightOptions): void {
+    const options = given(wanted);
     const list = Array.isArray(rects) ? (rects as readonly Rect[]) : [rects as Rect];
-    const boxes = Float64Array.from(list.flatMap((r) => [r.x0, r.y0, r.x1, r.y1]));
-    this.#core.change("highlight", this.#here(), boxes, Float64Array.from(colorOf(options.color ?? [1, 0.92, 0.23])), options.note ?? "");
+    const boxes = Float64Array.from(list.flatMap((box) => {
+      const { x0, y0, x1, y1 } = given(box, "a box");
+      return [x0, y0, x1, y1];
+    }));
+    if (list.length === 0) throw new ArgumentError("highlight needs a box, or a list of boxes");
+    if (!boxes.every(Number.isFinite)) throw new ArgumentError("a box needs the numbers x0, y0, x1 and y1");
+    this.#core.change("highlight", this.#here(), boxes, Float64Array.from(colorOf(options.color ?? [1, 0.92, 0.23])), maybe(options.note, "note"));
   }
 
   /**
@@ -752,7 +820,8 @@ export class Page {
    * There is no way to remove a single area: do not use this to black out parts of a page.
    */
   strip(what: { text?: boolean; images?: boolean }): void {
-    const flags = (what.text ? 1 : 0) | (what.images ? 2 : 0);
+    const { text = false, images = false } = given(what);
+    const flags = (text ? 1 : 0) | (images ? 2 : 0);
     if (flags) this.#core.change("strip", this.#here(), flags);
   }
 
@@ -793,6 +862,9 @@ function rotationIn(core: Core, handle: bigint, page: number): number {
 }
 
 function selectFrom(selection: PageSelection | undefined, count: number): number[] {
+  if (selection !== undefined && typeof selection !== "number" && (selection === null || typeof selection === "string" || typeof selection[Symbol.iterator] !== "function")) {
+    throw new ArgumentError("pages must be a page number or a list of page numbers");
+  }
   const list = selection === undefined ? Array.from({ length: count }, (_, i) => i) : typeof selection === "number" ? [selection] : [...selection];
   for (const i of list) {
     if (!Number.isInteger(i) || i < 0 || i >= count) throw new ArgumentError(`the source has no page ${i}: it has ${count} pages, and they count from 0`);
@@ -802,13 +874,14 @@ function selectFrom(selection: PageSelection | undefined, count: number): number
 
 function opacityOf(options: PlaceOptions): number {
   const opacity = options.opacity ?? 1;
-  if (!(opacity >= 0 && opacity <= 1)) throw new ArgumentError("opacity must be from 0 to 1");
+  callback(options.onProgress, "onProgress");
+  if (typeof opacity !== "number" || !(opacity >= 0 && opacity <= 1)) throw new ArgumentError("opacity must be from 0 to 1");
   for (const [name, value] of [["rotate", options.rotate ?? 0], ["margin", options.margin ?? 0]] as const) {
     if (!Number.isFinite(value)) throw new ArgumentError(`${name} must be a number`);
   }
   const at = options.position;
   if (typeof at === "object") {
-    if (!Number.isFinite(at.x) || !Number.isFinite(at.y)) throw new ArgumentError("a position needs the numbers x and y");
+    if (at === null || !Number.isFinite(at.x) || !Number.isFinite(at.y)) throw new ArgumentError("a position needs the numbers x and y");
   } else if (at !== undefined && !/^(?:center|top|bottom|left|right|(?:top|bottom)-(?:left|right))$/.test(at)) {
     throw new ArgumentError(`there is no position "${String(at)}"`);
   }
@@ -822,7 +895,7 @@ function colorOf(color: Color): [number, number, number] {
     const part = (short: string | undefined, long: string | undefined): number => Number.parseInt(long ?? `${short}${short}`, 16) / 255;
     return [part(m[1], m[4]), part(m[2], m[5]), part(m[3], m[6])];
   }
-  if (color.length !== 3 || !color.every((c) => c >= 0 && c <= 1)) throw new ArgumentError("a colour has three numbers from 0 to 1");
+  if (!Array.isArray(color) || color.length !== 3 || !color.every((c) => c >= 0 && c <= 1)) throw new ArgumentError("a colour has three numbers from 0 to 1");
   return [color[0], color[1], color[2]];
 }
 
@@ -851,10 +924,9 @@ function valuesFor(field: FormField, value: FieldValue): string[] {
 }
 
 function listOf(names: readonly string[]): string {
-  return names.length > 20 ? `${names.slice(0, 20).join(", ")} and ${names.length - 20} more` : names.join(", ");
+  const short = names.slice(0, 20).map((n) => (n.length > 60 ? `${n.slice(0, 60)}…` : n)).join(", ");
+  return names.length > 20 ? `${short} and ${names.length - 20} more` : short;
 }
-
-const passwordBytes = (password: string): Uint8Array => new TextEncoder().encode(password.normalize("NFKC"));
 
 /** Random bytes from the system. There is no fallback on purpose: weak random numbers would make the encryption worthless. */
 function getRandom(bytes: Uint8Array<ArrayBuffer>): Uint8Array {

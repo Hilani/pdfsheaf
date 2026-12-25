@@ -1,0 +1,324 @@
+/** Cases that once went wrong. */
+import { ArgumentError, LimitError, PDF, PdfError, UnsupportedError, safeName } from "pdfsheaf";
+import { describe, expect, it } from "vitest";
+import { form, hello, includes, marked, pages, pdf, stream, words } from "../samples.js";
+
+const again = async (doc: PDF): Promise<PDF> => PDF.open(doc.save());
+const plain = (doc: PDF): Uint8Array => doc.save({ compact: false });
+const deflate = async (text: string): Promise<string> => {
+  const packed = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer();
+  return Array.from(new Uint8Array(packed), (b) => String.fromCharCode(b)).join("");
+};
+/** Two pages with one field in two places, and one field on each page alone. */
+const spread = (): Uint8Array => {
+  const at = (page: number, y: number): string => `/Subtype/Widget/Rect[72 ${y} 300 ${y + 20}]/P ${page} 0 R/F 4/DA(/F1 12 Tf 0 g)`;
+  return pdf([
+    "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[8 0 R 11 0 R]/DR<</Font<</F1 3 0 R>>>>>>>>", "<</Type/Pages/Kids[4 0 R 6 0 R]/Count 2/MediaBox[0 0 612 792]>>",
+    "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    "<</Type/Page/Parent 2 0 R/Contents 5 0 R/Resources<</Font<</F1 3 0 R>>>>/Annots[9 0 R 12 0 R]>>", stream("BT /F1 9 Tf 9 9 Td (one) Tj ET"),
+    "<</Type/Page/Parent 2 0 R/Contents 7 0 R/Resources<</Font<</F1 3 0 R>>>>/Annots[10 0 R 13 0 R]>>", stream("BT /F1 9 Tf 9 9 Td (two) Tj ET"),
+    "<</FT/Tx/T(both)/V(shared)/Kids[9 0 R 10 0 R]>>", `<</Parent 8 0 R${at(4, 600)}>>`, `<</Parent 8 0 R${at(6, 600)}>>`,
+    "<</T(person)/Kids[12 0 R 13 0 R]>>", `<</Parent 11 0 R/FT/Tx/T(name)/V(Ada)${at(4, 500)}>>`, `<</Parent 11 0 R/FT/Tx/T(salary)/V(SECRET-VALUE)${at(6, 500)}>>`,
+  ]);
+};
+const names = (doc: PDF): string[] => doc.fields().map((f) => `${f.name}@${f.pages.join()}`);
+
+describe("fields go with their pages", () => {
+  it("when a page is removed", async () => {
+    const doc = await PDF.open(spread());
+    doc.remove(1);
+    expect(names(doc)).toEqual(["both@0", "person.name@0"]);
+    expect(includes(plain(doc), "SECRET-VALUE")).toBe(false);
+    expect(names(await again(doc))).toEqual(["both@0", "person.name@0"]);
+    doc.remove(0);
+    expect(doc.fields()).toEqual([]);
+  });
+
+  it("when pages are copied, one by one or again", async () => {
+    const doc = await PDF.open(spread());
+    const first = doc.extract(0);
+    expect(names(first)).toEqual(["both@0", "person.name@0"]);
+    expect(includes(plain(first), "SECRET-VALUE")).toBe(false);
+    const out = await PDF.create();
+    out.append(doc, { pages: 0 });
+    out.append(doc, { pages: 1 });
+    expect(names(out)).toEqual(["both@0,1", "person.name@0", "person.salary@1"]);
+    out.append(doc);
+    expect(names(out)).toEqual(["both@0,1", "person.name@0", "person.salary@1", "both_2@2,3", "person_2.name@2", "person_2.salary@3"]);
+    out.fill({ both: "x", both_2: "y" }, { flatten: true });
+    expect((await again(out)).pages.map(words)).toEqual(["one x Ada", "two x SECRET-VALUE", "one y Ada", "two y SECRET-VALUE"]);
+    expect(names(doc.extract([0, 0]))).toEqual(["both@0", "person.name@0", "both_2@1", "person_2.name@1"]);
+    expect(names(await PDF.merge([doc, doc]))).toHaveLength(6);
+  });
+
+  it("with the export names of a radio group", async () => {
+    const box = (page: number): string => `/Subtype/Widget/Rect[9 9 29 29]/P ${page} 0 R/AP<</N<</a 8 0 R/Off 8 0 R>>>>`;
+    const doc = await PDF.open(pdf([
+      "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[5 0 R]>>>>", "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/MediaBox[0 0 99 99]>>",
+      "<</Type/Page/Parent 2 0 R/Annots[6 0 R]>>", "<</Type/Page/Parent 2 0 R/Annots[7 0 R]>>",
+      "<</FT/Btn/Ff 32768/T(r)/Kids[6 0 R 7 0 R]/Opt[(first)(second)]>>", `<</Parent 5 0 R${box(3)}>>`, `<</Parent 5 0 R${box(4)}>>`,
+      stream("", "/Type/XObject/Subtype/Form/BBox[0 0 9 9]"),
+    ]));
+    expect(includes(plain(doc.extract(1)), "/Opt [(second)]")).toBe(true);
+    doc.remove(1);
+    expect(includes(plain(doc), "/Opt [(first)]")).toBe(true);
+  });
+
+  it("and so does what the structure tree says", async () => {
+    const doc = await PDF.open(pages(["one", "two"], "/StructTreeRoot 8 0 R", [
+      "<</Type/StructTreeRoot/K[9 0 R 10 0 R 11 0 R]/ParentTree<</Nums[0[9 0 R]1[10 0 R]]>>>>",
+      "<</Type/StructElem/S/P/P 8 0 R/Pg 4 0 R/K 0/ActualText(TEXT-ONE)>>", "<</Type/StructElem/S/Figure/P 8 0 R/Pg 6 0 R/K[0 1]/Alt(TEXT-TWO)>>",
+      "<</Type/StructElem/S/Sect/P 8 0 R/T(Kept)/K[<</Type/MCR/Pg 4 0 R/MCID 3>><</Type/StructElem/S/Span/Pg 6 0 R/K 5/ActualText(INNER-TWO)>>]>>",
+    ]));
+    doc.remove(1);
+    const bytes = plain(doc);
+    for (const gone of ["TEXT-TWO", "INNER-TWO", "(two)"]) expect(includes(bytes, gone), gone).toBe(false);
+    for (const kept of ["TEXT-ONE", "(Kept)", "/MCID 3"]) expect(includes(bytes, kept), kept).toBe(true);
+  });
+});
+
+describe("pages", () => {
+  it("that are listed twice are there twice", async () => {
+    const doc = await PDF.open(pdf(["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R 4 0 R 3 0 R]/Count 3/MediaBox[0 0 99 99]>>", "<</Type/Page/Parent 2 0 R/Rotate 90>>", "<</Type/Page/Parent 2 0 R>>"]));
+    expect(doc.pages.map((p) => p.rotation)).toEqual([90, 0, 90]);
+    doc.page(0).rotate(90);
+    expect((await again(doc)).pages.map((p) => p.rotation)).toEqual([180, 0, 90]);
+  });
+
+  it("keep their labels when they move", async () => {
+    const doc = await PDF.open(marked());
+    const labels = (d: PDF): string[] => d.pages.map((p) => p.label);
+    doc.reorder([2, 0, 1]);
+    expect(labels(await again(doc))).toEqual(["A-7", "i", "ii"]);
+    doc.remove(1);
+    expect(labels(doc)).toEqual(["A-7", "ii"]);
+    expect(labels(doc.extract([1, 0]))).toEqual(["ii", "A-7"]);
+    expect(labels(await PDF.merge([hello(), doc]))).toEqual(["1", "2", "3", "A-7", "ii"]);
+    const blank = await PDF.open(marked());
+    blank.addBlankPage({ width: 9, height: 9 }, 1);
+    expect(labels(blank)).toEqual(["i", "2", "ii", "A-7"]);
+  });
+
+  it("end where the media box ends", async () => {
+    const page = (await PDF.open(pages(["x"], "", [], "/CropBox[-100 -100 1000 500]"))).page(0);
+    expect(page.box()).toEqual({ x0: 0, y0: 0, x1: 612, y1: 500 });
+    expect((await PDF.open(pages(["x"], "", [], "/CropBox[5000 0 6000 500]"))).page(0).width).toBe(612);
+    for (const bad of [{ x0: 0, y0: 0, x1: 1e21, y1: 5 }, { x0: 0, y0: 0, x1: 0.00001, y1: 5 }, { x0: 700, y0: 0, x1: 800, y1: 50 }]) expect(() => page.crop(bad)).toThrow(ArgumentError);
+  });
+
+  it("can be stamped with one of themselves without repeating the stamp", async () => {
+    const doc = await PDF.open(pages(["ONE", "TWO"]));
+    doc.stamp(doc, { sourcePage: 0, scale: 0.5, position: "bottom" });
+    expect(doc.pages.map(words)).toEqual(["ONE ONE", "TWO ONE"]);
+  });
+
+  it("can be stamped while other documents are stamped in between", async () => {
+    const doc = await PDF.open(hello());
+    const logo = await PDF.open(pages(["Logo"]));
+    const others = await Promise.all(["a", "b", "c", "d", "e"].map((c) => PDF.open(pages([c]))));
+    doc.stamp(logo, { onProgress: (n) => { if (n === 1) for (const o of [...others, doc]) doc.stamp(o, { pages: 0, scale: 0.1 }); } });
+    expect(doc.search("Logo", { pages: [1, 2] })).toHaveLength(2);
+  });
+});
+
+describe("cleaning", () => {
+  const page = (font: string): Uint8Array => pdf([
+    "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 99 99]>>",
+    `<</Type/Page/Parent 2 0 R/Contents 4 0 R/Resources<</Font<</F1 5 0 R/${font} 5 0 R>>/XObject<</AA 6 0 R/JS 6 0 R/EF 6 0 R/OnInstantiate 6 0 R>>>>>>`,
+    stream(`BT /F1 9 Tf 9 50 Td (first) Tj /${font} 9 Tf 0 -9 Td (second) Tj ET /AA Do /JS Do`), "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    stream("0 0 9 9 re f", "/Type/XObject/Subtype/Form/BBox[0 0 9 9]"),
+  ]);
+
+  it("leaves fonts and drawings alone, whatever their names are", async () => {
+    for (const font of ["JS", "AA", "EF", "RF", "OnInstantiate", "S"]) {
+      const doc = await PDF.open(page(font));
+      expect(doc.audit(), font).toEqual([]);
+      expect(doc.clean(), font).toEqual([]);
+      expect(doc.text(), font).toBe("first\nsecond");
+      expect(includes(plain(doc), "/JS 6 0 R") || includes(plain(doc), "/JS "), font).toBe(true);
+    }
+  });
+
+  it("does not lose pages when something hides in the page tree", async () => {
+    for (const trap of ["/JS(x)", "/S/Launch/F(cmd)", "/EF<</F 4 0 R>>/F(x)", "/AA<</O<</S/JavaScript/JS(x)>>>>"]) {
+      const doc = await PDF.open(pdf(["<</Type/Catalog/Pages 2 0 R>>", `<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 99 99]${trap}>>`, "<</Type/Page/Parent 2 0 R>>", stream("")]));
+      doc.clean();
+      const back = await again(doc);
+      expect(back.pageCount, trap).toBe(1);
+      expect(back.audit(), trap).toEqual([]);
+    }
+  });
+
+  it("is not fooled by a disguise", async () => {
+    for (const action of [
+      "<</Type/StructElem/S/GoToE/T<</R/C/N(x)>>>>", "<</Type/StructElem/S/Sound/Sound 9 0 R>>", "<</Type/Font/S/JavaScript/JS 9 0 R>>",
+      "<</Type/Filespec/F(x.exe)/RF<</F[(x.exe)9 0 R]>>>>", "<</S/GoTo/D[4 0 R/Fit]/JS(app.alert\\(1\\))>>",
+    ]) {
+      const doc = await PDF.open(pages(["x"], "", ["<</Type/Annot/Subtype/Link/Rect[0 0 9 9]/A 7 0 R/AA<</Type/Font/E 7 0 R>>>>", action, "null", stream("DATA", "/Subtype/Form")], "/Annots[6 0 R]"));
+      expect(doc.audit().filter((f) => f.severity !== "info").length, action).toBeGreaterThan(0);
+      doc.clean();
+      expect(doc.audit().filter((f) => f.severity !== "info"), action).toEqual([]);
+      expect(includes(plain(doc), "DATA"), action).toBe(false);
+    }
+  });
+});
+
+describe("stripping", () => {
+  it("keeps hidden layers hidden", async () => {
+    const doc = await PDF.open(pages(["x"], "/OCProperties<</OCGs[6 0 R]/D<</OFF[6 0 R]>>>>", ["<</Type/OCG/Name(Hidden)>>", stream("/OC /L BDC 0 0 99 99 re f EMC /P <</ActualText(secret)>> BDC BT /F1 9 Tf (secret) Tj ET EMC")], "/Contents 7 0 R/Resources<</Properties<</L 6 0 R>>/Font<</F1 3 0 R>>>>").slice());
+    doc.page(0).strip({ text: true });
+    const bytes = plain(await PDF.open(doc.save()));
+    expect(includes(bytes, "secret")).toBe(false);
+  });
+
+  it("reaches patterns and masks", async () => {
+    const image = stream("\xff\x00\x00", "/Type/XObject/Subtype/Image/Width 1/Height 1/BitsPerComponent 8/ColorSpace/DeviceRGB");
+    const doc = await PDF.open(pdf([
+      "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 99 99]>>",
+      "<</Type/Page/Parent 2 0 R/Contents 4 0 R/Resources<</Pattern<</P1 5 0 R>>/ExtGState<</G1<</SMask<</S/Luminosity/G 6 0 R>>>>>>>>>>",
+      stream("/G1 gs /Pattern cs /P1 scn 0 0 99 99 re f"),
+      stream("BT /F 9 Tf (PATTERNSECRET) Tj ET /I Do", "/Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 9 9]/XStep 9/YStep 9/Resources<</Font<</F 8 0 R>>/XObject<</I 7 0 R>>>>"),
+      stream("BT /F 9 Tf (MASKSECRET) Tj ET", "/Type/XObject/Subtype/Form/BBox[0 0 9 9]/Resources<</Font<</F 8 0 R>>>>"), image, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ]));
+    doc.page(0).strip({ text: true, images: true });
+    const bytes = plain(doc);
+    for (const gone of ["PATTERNSECRET", "MASKSECRET", "/Subtype /Image"]) expect(includes(bytes, gone), gone).toBe(false);
+    expect(includes(bytes, "/PatternType 1")).toBe(true);
+  });
+});
+
+describe("flattening", () => {
+  const one = (field: string, catalog = "", extra: string[] = []): Uint8Array =>
+    pages(["x"], `/AcroForm<</Fields[6 0 R]/DA(/F1 12 Tf 0 g)/DR<</Font<</F1 3 0 R>>>>${catalog}>>`, [`<</FT/Tx/T(t)/Subtype/Widget/Rect[72 600 300 620]${field}>>`, stream("", "/Type/XObject/Subtype/Form/BBox[0 0 9 9]"), ...extra], "/Annots[6 0 R]");
+
+  it("draws the value when the form asks viewers to do so", async () => {
+    const doc = await PDF.open(one("/V(Ada Lovelace)/AP<</N 7 0 R>>", "/NeedAppearances true"));
+    doc.flatten();
+    expect(doc.text()).toBe("x\nAda Lovelace");
+  });
+
+  it("leaves out what is not for the screen, and keeps layers", async () => {
+    const hidden = await PDF.open(one("/V(no view)/F 32"));
+    hidden.flatten();
+    expect(hidden.text()).toBe("x");
+    const layer = await PDF.open(one("/V(on a layer)/OC 8 0 R", "", ["<</Type/OCG/Name(L)>>"]));
+    layer.flatten();
+    expect(includes(plain(layer), "/Bl0 8 0 R") || /\/Properties/.test(new TextDecoder("latin1").decode(plain(layer)))).toBe(true);
+  });
+
+  it("does not turn letters into question marks", async () => {
+    const doc = await PDF.open(form());
+    expect(() => doc.fill({ agree: true, name: "أحمد" }, { flatten: true })).toThrow(ArgumentError);
+    expect(doc.fields().map((f) => f.value)).toEqual((await PDF.open(form())).fields().map((f) => f.value));
+    doc.fill({ name: "أحمد" });
+    expect(doc.fields()[0]?.value).toBe("أحمد");
+    expect(includes(plain(doc), "/NeedAppearances true")).toBe(true);
+    expect(() => doc.flatten()).toThrow(UnsupportedError);
+  });
+});
+
+describe("arguments of the wrong kind", () => {
+  it("are an ArgumentError, and nothing else happens", async () => {
+    const doc = await PDF.open(pages(["TOP-SECRET-PAGE", "public"]));
+    doc.remove(0);
+    const bad = (value: unknown): never => value as never;
+    for (const [i, call] of [
+      () => doc.attach("a", "x", { type: bad(1), description: "abc" }), () => doc.attach(bad(1), "x"), () => doc.attach("a", bad({})),
+      () => doc.append(hello(), { title: bad(2024) }), () => doc.append(hello(), { pages: bad(null) }), () => doc.append(hello(), { password: bad(5) }), () => doc.append(bad("x")),
+      () => doc.addBookmark("x", { url: bad(new URL("https://example.com/")) }), () => doc.addBookmark(bad(5)), () => doc.addBookmark("x", { parent: bad({}) }),
+      () => doc.addBookmark("x", { parent: 1.5 }), () => doc.addBlankPage(bad(undefined)), () => doc.addBlankPage({ width: bad("9"), height: 9 }),
+      () => doc.page(bad(undefined)), () => doc.remove(bad(undefined)), () => doc.extract(bad(undefined)), () => doc.page(0).crop(bad(undefined)), () => doc.page(0).highlight(bad(undefined)),
+      () => doc.encrypt(bad(undefined)), () => doc.encrypt({ userPassword: bad(5) }), () => doc.encrypt({ ownerPassword: "a", permissions: bad({ prnt: false }) }),
+      () => doc.stamp(doc, { sourcePage: bad([]) }), () => doc.stamp(doc, { onProgress: bad(1) }), () => doc.stamp(doc, { position: bad(null) }), () => doc.label(bad(5)),
+      () => doc.label("x", { size: bad("12") }), () => doc.label("x", { color: bad(5) }), () => doc.search(bad(5)), () => doc.search("x", { limit: bad("5") }), () => doc.text({ separator: bad(5) }),
+      () => doc.setMetadata({ title: bad(5) }), () => doc.setMetadata({ custom: bad({ a: 5 }) }), () => doc.setMetadata({ created: new Date(8.64e15) }), () => doc.setMetadata(bad(5)),
+      () => doc.fill(bad(5)), () => doc.page(0).box(bad("constructor")), () => safeName(bad(5)), () => doc.page(0).strip(bad(5)),
+    ].entries()) expect(call, `call ${i}`).toThrow(ArgumentError);
+    await expect(PDF.open(hello(), { password: bad(5) })).rejects.toThrow(ArgumentError);
+    await expect(PDF.open(hello(), { limits: bad(5) })).rejects.toThrow(ArgumentError);
+    await expect(PDF.merge(bad(hello()))).rejects.toThrow(ArgumentError);
+    expect((await PDF.open(hello(), bad(null))).pageCount).toBe(3);
+    expect((await PDF.open(hello(), { limits: bad(null) })).pageCount).toBe(3);
+    expect(doc.clean(bad(null))).toEqual([]);
+    expect(doc.text()).toBe("public");
+    expect(includes(plain(doc), "TOP-SECRET-PAGE")).toBe(false);
+  });
+});
+
+describe("results", () => {
+  it("cannot fill the memory of JavaScript", async () => {
+    const long = await deflate(`(${"a".repeat(3 << 20)})`);
+    // Many metadata entries that lead to one long text.
+    const doc = await PDF.open(pdf([
+      "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[]/Count 0>>", stream(long, "/Type/ObjStm/N 1/First 4/Filter/FlateDecode"),
+      `<<${Array.from({ length: 40 }, (_, i) => `/K${i} 5 0 R`).join("")}>>`, `(${"a".repeat(1 << 20)})`,
+    ], "/Info 4 0 R"));
+    expect(() => doc.metadata()).toThrow(expect.objectContaining({ name: "LimitError", limit: "content" }));
+    const one = pdf([
+      "<</Type/Catalog/Pages 2 0 R>>", `<</Type/Pages/Kids[${Array.from({ length: 150 }, (_, i) => `${5 + i} 0 R`).join(" ")}]/Count 150/MediaBox[0 0 9 9]/Resources<</Font<</F 4 0 R>>>>>>`,
+      stream(`BT /F 1 Tf (${"b".repeat(100_000)}) Tj ET`), "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>", ...Array.from({ length: 150 }, () => "<</Type/Page/Parent 2 0 R/Contents 3 0 R>>"),
+    ]);
+    const small = await PDF.open(one, { limits: { memory: 40 << 20 } });
+    expect(() => small.text()).toThrow(expect.objectContaining({ name: "LimitError", limit: "content" }));
+    expect(small.text({ pages: 3 })).toHaveLength(100_000);
+  });
+
+  it("are quick for names of any length", () => {
+    const start = Date.now();
+    expect(safeName(`a${" ".repeat(1_000_000)}b.pdf`)).toMatch(/^a .*\.pdf$/);
+    expect(safeName(`${".".repeat(1_000_000)}x`)).toBe("x");
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
+  it("are read from a Response only as far as the limit goes", async () => {
+    let given = 0;
+    const body = new ReadableStream<Uint8Array>({ pull: (c) => { given++; if (given > 1000) c.close(); else c.enqueue(new Uint8Array(100_000)); } });
+    await expect(PDF.open(new Response(body), { limits: { input: 1_000_000 } })).rejects.toThrow(LimitError);
+    expect(given).toBeLessThan(50);
+  });
+});
+
+describe("other things", () => {
+  it("attachments need names of their own", async () => {
+    const doc = await PDF.open(hello());
+    doc.attach("a", "1");
+    expect(() => doc.attach("a", "2")).toThrow(ArgumentError);
+    doc.attach("ä", new Uint8Array());
+    expect((await again(doc)).attachments().map((f) => [f.name, f.size])).toEqual([["a", 1], ["ä", 0]]);
+  });
+
+  it("addresses are ASCII", async () => {
+    const doc = await PDF.open(hello());
+    doc.addBookmark("x", { url: "https://example.com/ü?q=1 2" });
+    expect((await again(doc)).bookmarks()[0]?.url).toBe("https://example.com/%C3%BC?q=1%202");
+  });
+
+  it("metadata keep the entry that is not text", async () => {
+    const doc = await PDF.open(pages(["x"]).slice());
+    doc.setMetadata({ title: "T", custom: { Trapped: "True" } });
+    expect(includes(plain(doc.extract(0)), "/Trapped /True")).toBe(true);
+  });
+
+  it("a field type with a strange name is a field type", async () => {
+    const doc = await PDF.open(pages(["x"], "/AcroForm<</Fields[6 0 R]>>", ["<</FT/constructor/T(t)>>"]));
+    expect(typeof doc.fields()[0]?.type).toBe("string");
+  });
+
+  it("invisible characters in a password do not count", async () => {
+    const doc = await PDF.open(hello());
+    doc.encrypt({ userPassword: "pass\u00adword\u3000\u200bx" });
+    expect((await PDF.open(doc.save(), { password: "password x" })).pageCount).toBe(3);
+    expect((await PDF.open(doc.save(), { password: "pass\u00adword\u3000\u200bx" })).pageCount).toBe(3);
+  });
+
+  it("many fields are filled in at once", async () => {
+    const fields = Array.from({ length: 3000 }, (_, i) => `<</FT/Tx/T(f${i})/Rect[0 0 99 9]>>`);
+    const doc = await PDF.open(pages(["x"], `/AcroForm<</Fields[${fields.map((_, i) => `${6 + i} 0 R`).join(" ")}]>>`, fields), { limits: { work: 2000 } });
+    doc.fill(Object.fromEntries(fields.map((_, i) => [`f${i}`, `v${i}`])));
+    expect(doc.fields().every((f, i) => f.value === `v${i}`)).toBe(true);
+  });
+
+  it("every error is a PdfError", async () => {
+    for (const input of [null, undefined, 5, "x", {}, [], new Uint8Array(), new ArrayBuffer(0)]) await expect(PDF.open(input as never)).rejects.toThrow(PdfError);
+  });
+});

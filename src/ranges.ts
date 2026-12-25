@@ -1,3 +1,4 @@
+import { text as str } from "./check.js";
 import { ArgumentError } from "./errors.js";
 
 /**
@@ -7,6 +8,7 @@ import { ArgumentError } from "./errors.js";
  * backwards. Parts are separated by commas.
  */
 export function pageRange(text: string, pageCount: number): number[] {
+  str(text, "a page range");
   const out: number[] = [];
   for (const raw of text.split(",")) {
     const part = raw.trim().toLowerCase();
@@ -37,7 +39,10 @@ export function pageRange(text: string, pageCount: number): number[] {
  * Gives `fallback` when nothing is left.
  */
 export function safeName(name: string, fallback = "file"): string {
-  const base = name.normalize("NFC").split(/[/\\]/).at(-1) ?? "";
+  str(name, "the name");
+  // Nobody needs more of a name than this, and the steps below would be slow for a name of a megabyte.
+  const short = name.length > 1000 ? name.slice(0, 500) + name.slice(-500) : name;
+  const base = short.normalize("NFC").split(/[/\\]/).at(-1) ?? "";
   // Control, format and direction characters can hide what a name really is.
   let out = base.replace(/[\p{C}<>:"|?*]/gu, "").replace(/^[\s.]+|[\s.]+$/gu, "");
   if (/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(out)) out = `_${out}`;

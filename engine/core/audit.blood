@@ -66,24 +66,67 @@ priv fn annot_kind(s: str) -> Option<(str, str, u32)> {
 }
 
 /// What a dictionary is, when it is something that is reported or removed as a whole.
+///
+/// The names in a dictionary of fonts, pictures or glyphs are free. So a key such as `/JS` or `/AA`
+/// only counts when its value is what it would be in an action, an annotation or a file.
 priv fn Doc.risk(d: Doc, x: Dict) -> Option<(str, str, u32)> {
     // Scripts come first: other kinds of action can hold one as well.
-    if x.has("JS") { return .Some(("high", "javascript", CLEAN_SCRIPTS)) }
+    if x.has("JS") && d.get(x, "S") is .Name(_) { return .Some(("high", "javascript", CLEAN_SCRIPTS)) }
     if d.get(x, "S") is .Name(n) && action_kind(n) is .Some(k) && !d.is_structure(x) {
         if k.1 == "link" && !is_plain_link(d.get_text(x, "URI")) { return .Some(("medium", "unsafe-link", CLEAN_ACTIONS)) }
         return .Some(k.clone())
     }
     if d.get(x, "S") is .Name(n) && n == "Thread" && x.has("F") { return .Some(("medium", "remote-goto", CLEAN_ACTIONS)) }
     if d.get(x, "Subtype") is .Name(n) && (x.has("Rect") || d.get_name(x, "Type") == "Annot") && annot_kind(n) is .Some(k) { return .Some(k.clone()) }
-    if x.has("EF") || d.get_name(x, "Type") == "EmbeddedFile" { return .Some(("medium", "embedded-file", CLEAN_FILES)) }
+    if d.holds_files(x) && (x.has("F") || x.has("UF") || d.get_name(x, "Type") == "Filespec") || d.get_name(x, "Type") == "EmbeddedFile" {
+        return .Some(("medium", "embedded-file", CLEAN_FILES))
+    }
     .None
+}
+
+/// Whether a dictionary has embedded files, or files that go with them.
+priv fn Doc.holds_files(d: Doc, x: Dict) -> bool {
+    for key in ["EF", "RF"] {
+        if d.get(x, key) is .Dict(files) { for name in ["F", "UF", "DOS", "Mac", "Unix"] { if files.has(name) { return true } } }
+    }
+    false
+}
+
+/// Whether a value is text or data that can be a script, and not a drawing or a font.
+priv fn Doc.is_script(d: Doc, o: Obj) -> bool {
+    match d.resolve(o) { .Str(_) => true, .Stream(s) => !s.dict.has("Subtype"), _ => false }
+}
+
+/// Whether the value of `/AA` holds actions.
+priv fn Doc.is_trigger(d: Doc, o: Obj, bad: Vec<bool>) -> bool {
+    let .Dict(x) = d.resolve(o) else { return false }
+    for e in x.items {
+        if e.val is .Ref { num, .. } && num.to_u64() < bad.len() && bad[num.to_u64()] { return true }
+        if as_dict(d.resolve(e.val)) is .Some(a) && d.get(a, "S") is .Name(_) { return true }
+    }
+    false
+}
+
+/// What an entry of a dictionary is, when it goes without the rest: a script, a trigger or files.
+priv fn Doc.risky_entry(d: Doc, key: str, o: Obj, bad: Vec<bool>) -> Option<(str, str, u32)> {
+    match key {
+        "AA" => if d.is_trigger(o, bad) { .Some(("medium", "trigger", CLEAN_SCRIPTS | CLEAN_ACTIONS)) } else { .None }
+        "JS" | "OnInstantiate" => if d.is_script(o) { .Some(("high", "javascript", CLEAN_SCRIPTS)) } else { .None }
+        "EF" | "RF" => {
+            let .Dict(files) = d.resolve(o) else { return .None }
+            for name in ["F", "UF", "DOS", "Mac", "Unix"] { if files.has(name) { return .Some(("medium", "embedded-file", CLEAN_FILES)) } }
+            .None
+        }
+        _ => .None
+    }
 }
 
 /// Structure elements have an `/S` too. One with the parts of an action is taken for an action.
 priv fn Doc.is_structure(d: Doc, x: Dict) -> bool {
     if d.get_name(x, "Type") != "StructElem" { return false }
-    for key in ["F", "Win", "Mac", "Unix", "URI", "R"] { if x.has(key) { return false } }
-    true
+    for key in ["F", "Win", "Mac", "Unix", "URI", "JS", "Sound", "Annotation", "AN", "OP", "TA", "CMD"] { if x.has(key) { return false } }
+    // A title and a revision number, but not the target of an action.
+    !(d.get(x, "T") is .Dict(_) || d.get(x, "R") is .Dict(_))
 }
 
 /// The name of the file that a file specification stands for.
@@ -188,9 +231,19 @@ priv fn Doc.audit_dict(d: Doc, x: Dict, num: u32, mut out: Vec<Finding>) {
         }
         out.push(Finding { severity: r.0.clone(), kind: r.1.clone(), num, detail })
     }
-    if x.has("OnInstantiate") { out.push(Finding { severity: "high", kind: "javascript", num, detail: "a script in a 3D model" }) }
-    if x.has("AA") { out.push(Finding { severity: "medium", kind: "trigger", num, detail: "actions that run on events" }) }
-    for e in x.items { d.audit_value(e.val, num, mut out) }
+    let whole = d.risk(x).is_some()
+    for e in x.items {
+        if d.risky_entry(e.key, e.val, []) is .Some(r) && !(whole && (e.key == "JS" || e.key == "EF" || e.key == "RF")) {
+            let detail = match e.key {
+                "AA" => "actions that run on events"
+                "OnInstantiate" => "a script in a 3D model"
+                "JS" => d.script_text(x)
+                _ => ""
+            }
+            out.push(Finding { severity: r.0.clone(), kind: r.1.clone(), num, detail })
+        }
+        d.audit_value(e.val, num, mut out)
+    }
 }
 
 /// The beginning of a script.
@@ -214,6 +267,9 @@ pub fn Doc.sanitize(mut d: Doc, what: u32) -> Vec<Removed> fails { Error } {
     d.need_open()?
     let counts: Vec<Removed> = []
     let root = d.root_num()?
+    // The page tree is written anew, so nothing can hide in it.
+    d.moved = true
+    d.sync_pages()?
     // A page or the catalog can be dressed up as an action. It loses the disguise and stays.
     let keep = d.pages.clone()
     keep.push(root)
@@ -320,8 +376,7 @@ priv fn Doc.scrub_dict(d: Doc, move x: Dict, bad: Vec<bool>, what: u32, mut coun
     let out = Dict { items: Vec.with_capacity(x.items.len()) }
     for e in move x.items {
         let Entry { key, val } = move e
-        if key == "AA" && (what & (CLEAN_SCRIPTS | CLEAN_ACTIONS)) != 0 { tally(mut counts, "trigger", 1); continue }
-        if key == "OnInstantiate" && (what & CLEAN_SCRIPTS) != 0 { tally(mut counts, "javascript", 1); continue }
+        if d.risky_entry(key, val, bad) is .Some(r) && (r.2 & what) != 0 { tally(mut counts, r.1, 1); continue }
         if (what & CLEAN_METADATA) != 0 && (key == "Metadata" || key == "SpiderInfo" || key == "PieceInfo" || key == "LastModified") { tally(mut counts, "metadata", 1); continue }
         if d.is_bad(val, bad, what, mut counts) { continue }
         out.items.push(Entry { key: move key, val: d.scrub(move val, bad, what, mut counts) })

@@ -13,6 +13,12 @@ priv struct Import {
     /// Pages already copied as a form XObject, for stamping.
     forms: Map<u32, u32>
     queue: Vec<u32>
+    /// Form fields there that have a place on a copied page, or below them have one that does.
+    live: Set<u32>
+    /// In which round each page was copied last. Copying a page again starts a new round, in which
+    /// the form fields are copied anew.
+    done: Map<u32, u64>
+    round: u64
 }
 
 /// Takes the record for `src` out of the document; [`Doc.end_import`] puts it back.
@@ -30,23 +36,40 @@ priv fn Doc.start_import(mut d: Doc, src: Doc) -> Import fails { Error } {
     for p in src.pages { is_page[p.to_u64()] = true }
     Import {
         id: src.id, edits: src.edits, map: Vec.filled(src.index.len(), 0u32), is_page, names: src.dest_names(),
-        forms: Map.new(), queue: [],
+        forms: Map.new(), queue: [], live: Set.new(), done: Map.new(), round: 1,
     }
 }
 
 /// Copies everything that is still referenced but missing, then stores the record.
 priv fn Doc.end_import(mut d: Doc, src: Doc, move im: Import) fails { Error } {
     let m = move im
+    d.carry_queue(src, mut m)?
+    if d.imports.len() >= 64 { let _ = d.imports.try_remove(0) }
+    d.imports.push(move m)
+}
+
+priv fn Doc.carry_queue(mut d: Doc, src: Doc, mut m: Import) fails { Error } {
     while m.queue.try_pop() is .Some(num) {
         let o = src.at(num)
         // The other document's catalog and page tree must not come along.
         if o is .Dict(x) && (is_named(x, "Type", "Pages") || is_named(x, "Type", "Catalog")) { continue }
         let new = m.map[num.to_u64()]
+        if is_field_node(o) && o is .Dict(x) {
+            // The kids of a field can be on pages that stay behind. `adopt_fields` adds those that come.
+            let own = Dict { items: [Entry { key: e.key.clone(), val: e.val.clone() } for e in x.items if e.key != "Kids"] }
+            let copy = d.carry_dict(src, mut m, own)?
+            d.put(new, .Dict(move copy))?
+            continue
+        }
         let copy = d.carry(src, mut m, o)?
         d.put(new, move copy)?
     }
-    if d.imports.len() >= 64 { let _ = d.imports.try_remove(0) }
-    d.imports.push(move m)
+}
+
+/// Whether an object is a form field with others below it, judged by what it has.
+priv fn is_field_node(o: Obj) -> bool {
+    let .Dict(x) = o else { return false }
+    x.has("Kids") && !x.has("Limits") && !x.has("Names") && !x.has("Nums") && !x.has("K")
 }
 
 /// The number here for object `num` there, queueing it for copying when it is new.
@@ -111,16 +134,34 @@ pub fn Doc.import_pages(mut d: Doc, src: Doc, list: [u64], at: u64) -> Vec<u32> 
         let p = src.pages[i].to_u64()
         let new = im.map[p]
         if new == 0 || taken.contains(new) || !(d.at(new) is .Null) {
-            if new != 0 { src.forget_annots(p.to_u32(), mut im) }
             new = d.add(.Null)?
             im.map[p] = new
         }
         let _ = taken.insert(new)
         made.push(new)
     }
+    let marks = d.label_marks()
+    let theirs = src.label_marks()
+    // Whole documents bring the fields that have no place on a page, too.
+    let whole = list.len() >= src.pages.len() && { let all: Set<u64> = Set.new(); for i in list { let _ = all.insert(i) }; all.len() == src.pages.len() }
+    let from: u64 = 0
     for k in 0..list.len() {
+        let p = src.pages[list[k]]
+        if im.done.lookup(p) is .Some(when) {
+            // A page that is added again gets its own annotations, so its links belong to the second copy.
+            if when == im.round {
+                d.carry_queue(src, mut im)?
+                d.adopt_fields(src, mut im, list[from..k], whole)?
+                from = k
+                for n in im.live.items() { im.map[n.to_u64()] = 0 }
+                im.live = Set.new()
+                im.round += 1
+            }
+            src.forget_annots(p, mut im)
+        }
+        im.done.insert(p, im.round)
         let y = Dict.new()
-        for e in src.page_dict(src.pages[list[k]])?.items {
+        for e in src.page_dict(p)?.items {
             // These point into structures of the old document that are not copied.
             if e.key == "Parent" || e.key == "StructParents" || e.key == "B" { continue }
             y.set(e.key, d.carry(src, mut im, e.val)?)
@@ -128,14 +169,26 @@ pub fn Doc.import_pages(mut d: Doc, src: Doc, list: [u64], at: u64) -> Vec<u32> 
         y.set("Type", .Name("Page"))
         d.put(made[k], .Dict(move y))?
     }
+    d.carry_queue(src, mut im)?
+    d.adopt_fields(src, mut im, list[from..], whole)?
     d.end_import(src, move im)?
+    let to = std.num.min(at, d.pages.len())
     d.insert_pages(at, made)
-    d.adopt_fields(src, made)?
     d.adopt_layers(src)?
+    if !marks.is_empty() || !theirs.is_empty() {
+        let all: Vec<LabelMark> = Vec.with_capacity(d.pages.len())
+        for i in 0..(d.pages.len() - made.len() + 1) {
+            if i == to { for k in list { all.push(if theirs.is_empty() { plain_label(k) } else { theirs[k].clone() }) } }
+            if i < d.pages.len() - made.len() { all.push(if marks.is_empty() { plain_label(i) } else { marks[i].clone() }) }
+        }
+        d.set_label_marks(all)?
+    }
     made
 }
 
-/// A page that is added twice gets its own annotations, so its links belong to the second copy.
+priv fn plain_label(i: u64) -> LabelMark { LabelMark { prefix: "", style: "D", number: i + 1 } }
+
+/// Forgets which annotations of a page were copied, so that they are copied once more.
 priv fn Doc.forget_annots(d: Doc, page: u32, mut im: Import) {
     let .Some(x) = as_dict(d.at(page)) else { return }
     if ref_of(x, "Annots") is .Some(n) && n.to_u64() < im.map.len() { im.map[n.to_u64()] = 0 }
@@ -195,26 +248,64 @@ priv fn Doc.import_marks(mut d: Doc, src: Doc, list: [u64], made: [u32], top: u3
 // ---- Form fields that come with copied pages -------------------------------------------------
 
 /// Lists the fields of newly copied pages in the document's form, under names that do not clash.
-priv fn Doc.adopt_fields(mut d: Doc, src: Doc, pages: [u32]) fails { Error } {
+/// `list` holds the page numbers in `src`. Fields come with their places on these pages; with `all`,
+/// every field comes.
+priv fn Doc.adopt_fields(mut d: Doc, src: Doc, mut im: Import, list: [u64], all: bool) fails { Error } {
     // Viewers ignore fields of a file without a form. Giving them one would change how pages look.
     let has_form = src.root() is .Some(r) && src.get_dict(r, "AcroForm").is_some()
-    if !has_form { return }
-    let tops: Vec<u32> = []
-    let seen: Set<u32> = Set.new()
-    for p in pages {
-        let .Some(page) = as_dict(d.at(p)) else { continue }
-        let .Array(xs) = d.get(page, "Annots") else { continue }
-        for a in xs {
-            let .Ref { num, .. } = a else { continue }
-            let .Some(x) = as_dict(d.at(num)) else { continue }
-            if !is_named(x, "Subtype", "Widget") { continue }
-            let up = num
-            for _ in 0..MAX_DEPTH {
-                let .Some(y) = as_dict(d.at(up)) else { break }
-                up = ref_of(y, "Parent") ?? break
-            }
-            if seen.insert(up) { tops.push(up) }
+    if !has_form || list.is_empty() { return }
+    let places: Vec<u32> = []
+    for i in list {
+        for a in src.annots_of(src.pages[i]) { if as_dict(src.at(a)) is .Some(x) && is_named(x, "Subtype", "Widget") { places.push(a) } }
+    }
+    if all {
+        for f in src.fields() {
+            if f.widgets.is_empty() { places.push(f.num) }
+            for w in f.widgets { places.push(w) }
         }
+    }
+    // Up from each place to the top field, there and here. `touched` holds the fields with new kids.
+    let tops: Vec<u32> = []
+    let touched: Vec<u32> = []
+    let marked: Set<u32> = Set.new()
+    let seen: Set<u32> = Set.new()
+    for place in places {
+        let at = place
+        for _ in 0..MAX_DEPTH {
+            let _ = d.fetch(mut im, at)?
+            let fresh = im.live.insert(at)
+            let up = if as_dict(src.at(at)) is .Some(x) { ref_of(x, "Parent") ?? 0 } else { 0 }
+            if up == 0 || as_dict(src.at(up)).is_none() {
+                if seen.insert(at) { tops.push(im.map[at.to_u64()]) }
+                break
+            }
+            if !fresh && seen.contains(at) { break }
+            let _ = seen.insert(at)
+            if marked.insert(up) { touched.push(up) }
+            at = up
+        }
+    }
+    d.carry_queue(src, mut im)?
+    for up in touched {
+        let new = im.map[up.to_u64()]
+        let kids: Vec<Obj> = []
+        let keep: Vec<bool> = []
+        if as_dict(src.at(up)) is .Some(x) && src.get(x, "Kids") is .Array(xs) {
+            for k in xs {
+                let there = if k is .Ref { num, .. } && im.live.contains(num) { im.map[num.to_u64()] } else { 0 }
+                kids.push(Obj.Ref { num: there, gen: 0 })
+                keep.push(there != 0)
+            }
+            // The names of the kids, before those that stay behind are taken out.
+            if src.get(x, "Opt") is .Array(names) {
+                let own = names.clone()
+                let here: Vec<Obj> = []
+                for o in own { here.push(d.carry(src, mut im, o)?) }
+                d.carry_queue(src, mut im)?
+                let _ = d.set_key(new, "Opt", .Array(move here))
+            }
+        }
+        if !kids.is_empty() { d.set_kids(new, kids, keep) }
     }
     if tops.is_empty() { return }
     let form = d.child(d.root_num()?, "AcroForm", Dict.new())?
@@ -248,11 +339,11 @@ priv fn Doc.adopt_fields(mut d: Doc, src: Doc, pages: [u32]) fails { Error } {
         fields.push(Obj.Ref { num: t, gen: 0 })
     }
     let _ = d.set_key(form, "Fields", .Array(move fields))
-    d.adopt_form_defaults(src, form)?
+    d.adopt_form_defaults(src, mut im, form)?
 }
 
 /// Default appearance and default fonts, where this document does not have them yet.
-priv fn Doc.adopt_form_defaults(mut d: Doc, src: Doc, form: u32) fails { Error } {
+priv fn Doc.adopt_form_defaults(mut d: Doc, src: Doc, mut im: Import, form: u32) fails { Error } {
     let .Some(root) = src.root() else { return }
     let .Some(theirs) = src.get_dict(root, "AcroForm") else { return }
     let ours = if as_dict(d.at(form)) is .Some(f) { f.to_owned() } else { return }
@@ -266,9 +357,8 @@ priv fn Doc.adopt_form_defaults(mut d: Doc, src: Doc, form: u32) fails { Error }
     let missing = false
     for e in fonts.items { if !list.has(e.key) { missing = true } }
     if !missing { return }
-    let im = d.start_import(src)?
     for e in fonts.items { if !list.has(e.key) { list.set(e.key, d.carry(src, mut im, e.val)?) } }
-    d.end_import(src, move im)?
+    d.carry_queue(src, mut im)?
     mine.set("Font", .Dict(move list))
     let _ = d.set_key(form, "DR", .Dict(move mine))
 }

@@ -2,7 +2,7 @@
 /** The command line tool. Pages count from 1 here, as people do. */
 
 import { randomBytes } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { stdin, stderr, stdout } from "node:process";
 import { parseArgs } from "node:util";
@@ -80,6 +80,9 @@ class UsageError extends Error {}
 // eslint-disable-next-line no-control-regex
 const tame = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "\ufffd");
 const line = (text: string): string => tame(text).replace(/\s+/g, " ").trim();
+/** JSON in which characters that control a terminal are written as `\\u009b`. */
+const json = (value: unknown): string => JSON.stringify(value, null, 2)
+  .replace(/[\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 const print = (text: string): void => void write(1, Buffer.from(`${text}\n`));
 
 function write(file: number, data: Uint8Array): void {
@@ -101,22 +104,38 @@ function numberOf(options: Options, name: keyof Options): number | undefined {
   return value;
 }
 
+/** What was typed and not asked for yet. */
+let typed = "";
+
 /** Asks for a password without showing it. */
 async function ask(what: string): Promise<string> {
   if (!stdin.isTTY) throw new UsageError(`${what}: there is no terminal to ask in`);
   stderr.write(`${what}: `);
   stdin.setRawMode(true);
+  stdin.setEncoding("utf8");
   let word = "";
+  /** Goes through the keys up to the end of the line. */
+  const done = (): boolean => {
+    for (const c of typed) {
+      typed = typed.slice(c.length);
+      if (c === "\r" || c === "\n" || c === "\u0004") return true;
+      if (c === "\u0003") throw new UsageError("stopped");
+      word = c === "\u007f" || c === "\b" ? [...word].slice(0, -1).join("") : word + c;
+    }
+    return false;
+  };
   try {
-    for await (const chunk of stdin) {
-      for (const c of String(chunk)) {
-        if (c === "\r" || c === "\n" || c === "\u0004") return word;
-        if (c === "\u0003") throw new UsageError("stopped");
-        word = c === "\u007f" || c === "\b" ? [...word].slice(0, -1).join("") : word + c;
-      }
+    while (!done()) {
+      typed += await new Promise<string>((next, stop) => {
+        stdin.once("data", (keys) => next(String(keys)));
+        stdin.once("end", () => stop(new UsageError("stopped")));
+        stdin.resume();
+      });
     }
     return word;
   } finally {
+    stdin.removeAllListeners("end");
+    stdin.pause();
     stdin.setRawMode(false);
     stderr.write("\n");
   }
@@ -124,18 +143,27 @@ async function ask(what: string): Promise<string> {
 
 const secret = async (value: string | undefined, what: string): Promise<string | undefined> => (value === "-" ? ask(what) : value);
 
-/** Writes a file so that it is either complete or not there. */
+function writeTo(path: string, how: string, data: Uint8Array): void {
+  const file = openSync(path, how);
+  try {
+    write(file, data);
+  } finally {
+    closeSync(file);
+  }
+}
+
+/** Writes a file so that it is either complete or as it was before. It keeps its permissions, and a link stays a link. */
 function save(path: string, data: Uint8Array): void {
   if (path === "-") return write(1, data);
-  const temporary = join(dirname(path), `.${basename(path)}.${randomBytes(6).toString("hex")}`);
+  const old = statSync(path, { throwIfNoEntry: false });
+  // A device or a pipe, or a link that leads to a file that does not exist yet.
+  if ((old && !old.isFile()) || (!old && lstatSync(path, { throwIfNoEntry: false }))) return writeTo(path, "w", data);
+  const target = old ? realpathSync(path) : path;
+  const temporary = join(dirname(target), `.${basename(target).slice(0, 100)}.${randomBytes(6).toString("hex")}`);
   try {
-    const file = openSync(temporary, "wx");
-    try {
-      write(file, data);
-    } finally {
-      closeSync(file);
-    }
-    renameSync(temporary, path);
+    writeTo(temporary, "wx", data);
+    if (old) chmodSync(temporary, old.mode & 0o7777);
+    renameSync(temporary, target);
   } catch (error) {
     rmSync(temporary, { force: true });
     throw error;
@@ -240,7 +268,7 @@ async function run(argv: string[]): Promise<number> {
     case "info": {
       const all = { ...doc.info(), metadata: doc.metadata() };
       if (options.json) {
-        print(JSON.stringify(all, null, 2));
+        print(json(all));
         return 0;
       }
       const { width, height } = doc.pageCount > 0 ? doc.page(0) : { width: 0, height: 0 };
@@ -262,7 +290,7 @@ async function run(argv: string[]): Promise<number> {
     }
     case "search": {
       const hits = doc.search(second, { ...picked, ...(options["match-case"] ? { matchCase: true } : {}), limit: 1_000_000 });
-      if (options.json) print(JSON.stringify(hits.map((h) => ({ ...h, page: h.page + 1 })), null, 2));
+      if (options.json) print(json(hits.map((h) => ({ ...h, page: h.page + 1 }))));
       else for (const h of hits) print(`page ${h.page + 1}  ${h.rects.map((r) => `${r.x0},${r.y0},${r.x1},${r.y1}`).join(" ")}  ${line(h.text)}`);
       return hits.length > 0 ? 0 : 1;
     }
@@ -308,7 +336,7 @@ async function run(argv: string[]): Promise<number> {
     }
     case "fields": {
       const fields = doc.fields();
-      if (options.json) print(JSON.stringify(fields, null, 2));
+      if (options.json) print(json(fields));
       else for (const f of fields) {
         const choice = f.type === "choice" ? f.options.map((o) => o.value) : f.states;
         print(`${line(f.name)}  ${f.type}  ${JSON.stringify(line(f.value ?? ""))}${choice.length ? `  one of: ${line(choice.join(", "))}` : ""}`);
@@ -344,7 +372,7 @@ async function run(argv: string[]): Promise<number> {
       break;
     case "audit": {
       const found = doc.audit();
-      if (options.json) print(JSON.stringify(found, null, 2));
+      if (options.json) print(json(found));
       else for (const f of found) print(`${f.severity.padEnd(7)} ${f.kind.padEnd(16)} ${line(f.detail)}`.trimEnd());
       return found.some((f) => f.severity !== "info") ? 1 : 0;
     }
