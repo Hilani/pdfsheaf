@@ -1,0 +1,20 @@
+name: Something is wrong
+description: A wrong result, an error, or a file that does not work
+body:
+  - type: textarea
+    attributes:
+      label: What happens, and what should happen?
+    validations: { required: true }
+  - type: textarea
+    attributes:
+      label: Code that shows it
+      render: js
+  - type: input
+    attributes:
+      label: Version of pdfsheaf, and where it runs
+      placeholder: 0.1.0, Cloudflare Workers
+    validations: { required: true }
+  - type: textarea
+    attributes:
+      label: The file
+      description: Drop the PDF here if you may share it. If not, tell which program made it. For security problems, do not use this form, see SECURITY.md.

@@ -251,6 +251,8 @@ pub fn Doc.outline(d: Doc) -> Vec<OutlineItem> {
     let index = d.page_index()
     let out: Vec<OutlineItem> = []
     for m in d.marks() {
+        // In a damaged file, the list can lead to something that is no bookmark.
+        if as_dict(d.at(m.num)) is .Some(x) && !x.has("Title") && !x.has("First") { continue }
         out.push(OutlineItem {
             num: m.num, level: m.level, title: text_of(m.title), target: d.target(index, m.dest), uri: m.uri.clone(),
             color: [m.color[0], m.color[1], m.color[2]], bold: (m.flags & 2) != 0, italic: (m.flags & 1) != 0, open: m.open,

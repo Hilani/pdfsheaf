@@ -1,7 +1,7 @@
 # pdfsheaf
 
 **Read, search, merge, split, stamp, fill, encrypt and clean PDFs in Node.js, browsers and Cloudflare Workers.**
-One small package: <!-- size -->440 KB<!-- /size --> with gzip, no server, no native add-on, no dependencies.
+One small package: <!-- size -->468 KB<!-- /size --> with gzip, no server, no native add-on, no dependencies.
 
 The PDF engine is [bpypdf](https://github.com/qnoox/bpypdf) by qnoox (BSD-3-Clause), written in
 [Blood](https://github.com/anomalyco/blood) and compiled to WebAssembly. pdfsheaf is an independent project on top of it. It adds the

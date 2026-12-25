@@ -21,7 +21,7 @@ async function run(code: string): Promise<void> {
   const body = code.replace(/^import .*\n/gm, "")
     .replace(/^(?!const |let |for |if |\/\/)(\S.*?); \/\/ (.+)$/gm, (_, expression: string, note: string) => `check(${expression}, ${JSON.stringify(note)});`);
   const { code: js } = transformSync(`export default async () => {{\n${body}\n}}`, { target: "es2022", format: "cjs", logLevel: "silent" });
-  const doc = await api.PDF.open(marked());
+  const doc = await api.PDF.open(code.includes("agree: true }, {") ? form() : marked());
   const files = [marked(), marked()];
   const scope = {
     ...api, doc, page: doc.page(0), bytes: marked(), formBytes: form(), files, upload: marked(), console: { log: () => {} }, module: { exports: {} as { default?: () => Promise<void> } },
@@ -52,7 +52,7 @@ describe("the documentation", () => {
     const { code: js } = transformSync(code.replace(/^import .*\n/gm, ""), { format: "cjs" });
     const module = { exports: {} as { default: { fetch(r: Request): Promise<Response> } } };
     new Function("PDF", "module", js)(api.PDF, module);
-    const answer = await module.exports.default.fetch(new Request("https://x/", { method: "POST", body: marked() }));
+    const answer = await module.exports.default.fetch(new Request("https://x/", { method: "POST", body: new Blob([marked().slice()]) }));
     expect(await answer.json()).toEqual({ pages: 3, text: "One\n\nTwo\n\nThree" });
   });
 

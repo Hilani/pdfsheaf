@@ -1,7 +1,9 @@
 /**
  * Fetches the real PDFs that the comparisons, the fuzzer and the benchmark use: about 3,200 files, 1.3 GB with everything around them.
  *
- *     node test/outside/get-corpus.mjs [FOLDER]        the default folder is test/corpus, which Git ignores
+ *     node test/outside/get-corpus.mjs [FOLDER] [NAME...]        the default folder is test/corpus, which Git ignores
+ *
+ * With names, such as `sample-files r-doc-pdf`, it fetches only those.
  *
  * They come from four open source repositories, each at a fixed commit, and from the documentation packages of Ubuntu 24.04, each checked
  * against its SHA-256. None of them is part of pdfsheaf. Needs git and dpkg-deb.
@@ -12,11 +14,13 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { basename, join, resolve } from "node:path";
 
 const folder = resolve(process.argv[2] ?? join(import.meta.dirname, "..", "corpus"));
+const only = process.argv.slice(3);
 const { repositories, packages } = JSON.parse(readFileSync(join(import.meta.dirname, "corpus.json"), "utf8"));
 mkdirSync(folder, { recursive: true });
 
 /** Makes a folder under another name first, so that a stopped download is never taken for a finished one. */
 const once = (name, make) => {
+  if (only.length > 0 && !only.includes(name)) return;
   const to = join(folder, name);
   if (existsSync(to)) return;
   const draft = `${to}.part`;

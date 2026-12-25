@@ -1,0 +1,43 @@
+name: Real files
+
+# Takes over an hour, so it does not run for every change.
+on:
+  schedule:
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  corpus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: node test/outside/get-corpus.mjs
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qpdf
+          python3 -m venv build/venv
+          build/venv/bin/pip install --quiet -r test/outside/requirements.txt
+      - name: Text, compared with PDFium
+        run: |
+          node test/outside/texts.mjs build/ours.jsonl test/corpus
+          build/venv/bin/python test/outside/compare_text.py build/ours.jsonl
+      - name: Changed files, checked by qpdf, pypdf and PDFium
+        run: |
+          node test/outside/make.mjs build/made 400 test/corpus
+          build/venv/bin/python test/outside/check.py build/made build/report.json
+      - name: Hostile files
+        run: node test/fuzz/hostile.mjs
+      - name: An hour of damaged files
+        run: node test/fuzz/fuzz.mjs 3600 "$GITHUB_RUN_ID" test/corpus
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: results, path: "build/report.json\nbuild/fuzz" }
