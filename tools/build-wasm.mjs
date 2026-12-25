@@ -10,7 +10,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { harden } from "./harden-wasm.mjs";
@@ -33,6 +33,8 @@ const clang = spawnSync(process.env.BLOOD_CC ?? "clang", ["--version"], { encodi
 if (clang !== CLANG_MAJOR) console.warn(`clang ${clang ?? "?"} is not ${CLANG_MAJOR}: the file will work, but it will not match byte for byte.`);
 
 mkdirSync(join(ROOT, "build"), { recursive: true });
+// What Blood keeps from the last build changes a few constants in the next one. A build from nothing always gives the same file.
+rmSync(join(ROOT, "engine", ".blood"), { recursive: true, force: true });
 const raw = join(ROOT, "build", "engine.wasm");
 execFileSync(blood, ["build", "bpypdf.cabi", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "--opt", "z", "-o", raw], {
   cwd: join(ROOT, "engine"),

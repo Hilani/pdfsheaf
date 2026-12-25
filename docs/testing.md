@@ -1,7 +1,7 @@
 # How pdfsheaf is tested
 
 Every number here comes from a command that you can run yourself. The numbers are from 25 December 2026, with the WebAssembly file whose SHA-256 begins with
-`92f73c6b327a`.
+`54d7d0b781aa`.
 
 These tests find mistakes. They do not prove that none are left.
 

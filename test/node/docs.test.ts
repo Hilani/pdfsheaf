@@ -8,7 +8,7 @@ import { form, marked } from "../samples.js";
 
 const root = join(import.meta.dirname, "..", "..");
 const read = (name: string): string => readFileSync(join(root, name), "utf8");
-const pagesOfDocs = ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "THIRD_PARTY.md", "engine/CHANGES.md", ...readdirSync(join(root, "docs")).map((f) => `docs/${f}`)];
+const pagesOfDocs = ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "THIRD_PARTY.md", "engine/CHANGES.md", ...readdirSync(join(root, "docs")).filter((n) => n.endsWith(".md")).map((f) => `docs/${f}`)];
 
 /** The JavaScript blocks of a page, each with the number of its line. */
 const blocks = (name: string): [string, string][] => {
