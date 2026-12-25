@@ -20,6 +20,11 @@ import pypdfium2 as pdfium
 
 logging.disable(logging.CRITICAL)
 MOST_PAGES = 3
+# Differences that are right.
+KNOWN = {
+    ("clean", "cropped-rotated-scaled.pdf"): "the icons of attached files are gone, together with the files",
+    ("flatten", "cropped-rotated-scaled.pdf"): "PDFium shows no fields in a file without a form; flattened, they are part of the page",
+}
 
 
 def draw(doc, i, turn=0):
@@ -88,19 +93,21 @@ def check(folder, item):
 def main():
     folder = sys.argv[1]
     items = json.loads(pathlib.Path(folder, "list.json").read_text())
-    kinds, bad, pages = collections.Counter(), collections.defaultdict(list), 0
+    kinds, bad, pages, known = collections.Counter(), collections.defaultdict(list), 0, 0
     with cf.ProcessPoolExecutor() as pool:
         for item, problems, drawn, _ in pool.map(check, [folder] * len(items), items, chunksize=4):
             kinds[item["kind"]] += 1
             pages += drawn
-            if problems:
+            if problems and (item["kind"], pathlib.Path(item["source"]).name) in KNOWN:
+                known += 1
+            elif problems:
                 bad[item["kind"]].append((item["name"], item["source"][-70:], problems))
-    print(json.dumps({"files": sum(kinds.values()), "pages_drawn": pages, "problems": {k: len(v) for k, v in bad.items()}}))
+    print(json.dumps({"files": sum(kinds.values()), "pages_drawn": pages, "known_differences": known, "problems": {k: len(v) for k, v in bad.items()}}))
     for kind, rows in bad.items():
         for name, source, problems in rows[:4]:
             print(kind, name, source, problems[:3])
     if len(sys.argv) > 2:
-        pathlib.Path(sys.argv[2]).write_text(json.dumps({"files": sum(kinds.values()), "pages_drawn": pages, "problems": sum(len(v) for v in bad.values())}, indent=1) + "\n")
+        pathlib.Path(sys.argv[2]).write_text(json.dumps({"files": sum(kinds.values()), "pages_drawn": pages, "known_differences": known, "problems": sum(len(v) for v in bad.values())}, indent=1) + "\n")
     return int(bool(bad))
 
 

@@ -92,7 +92,7 @@ either: for that, [pdf-lib](https://github.com/Hopding/pdf-lib) and its [fork](h
 This is version 0.1 and new. What stands behind it so far:
 
 - The API tests run in Node.js, Chromium, Firefox, WebKit and Cloudflare's own runtime.
-- Text is compared with PDFium on more than 3,000 real PDFs. Changed files are checked with qpdf, pypdf and PDFium, page by page.
+- Text is compared with PDFium on 2,600 real PDFs. Changed files are checked with qpdf, pypdf and PDFium, page by page.
 - A fuzzer damages PDFs and runs everything on them. [docs/testing.md](docs/testing.md) has the numbers, and the commands to repeat them.
 
 And what you should know before you depend on it:

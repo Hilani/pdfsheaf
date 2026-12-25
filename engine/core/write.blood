@@ -89,11 +89,14 @@ priv fn Doc.out_version(d: Doc, pack: bool) -> str {
 
 priv fn Doc.out_trailer(d: Doc, map: [u32]) -> Dict {
     let t = Dict.new()
-    for key in ["Root", "Info", "ID"] {
+    for key in ["Root", "Info"] {
         if d.trailer.get(key) is .Some(v) {
             if v is .Ref { num, .. } && map[std.num.min(num.to_u64(), map.len() - 1)] == 0 { continue }
             t.set(key, v.to_owned())
         }
+    }
+    if d.get(d.trailer, "ID") is .Array(xs) && xs.len() == 2 && d.resolve(xs[0]) is .Str(a) && d.resolve(xs[1]) is .Str(b) {
+        t.set("ID", .Array([.Str(a.clone()), .Str(b.clone())]))
     }
     if d.lock is .Some(l) { t.set("ID", .Array([.Str(l.handler.id.clone()), .Str(l.handler.id.clone())])) }
     t

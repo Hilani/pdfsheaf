@@ -27,7 +27,7 @@ millisecond. This decides most of the other questions:
 - **Memory goes back.** WebAssembly memory can grow but never shrink. With a shared instance, one large file would keep its memory for as
   long as the program runs.
 
-The price: when two documents work together (`append`, `stamp`), the source is written out and read again inside the instance of the
+The price: when two open documents work together (`append`, `stamp`), the source is written out and read again inside the instance of the
 target. That takes a few milliseconds for a normal file. `PDF.merge()` and `append()` with bytes open the source in the target at once, so
 they do not pay it. After such a call the target has parsed data from the source, so they share a fate from then on.
 
@@ -44,9 +44,17 @@ The engine checks the size of decoded streams, the number of objects and the dep
 leaves the document usable. Behind them stand two that do not depend on the engine being right.
 [tools/harden-wasm.mjs](../tools/harden-wasm.mjs) puts them into the WebAssembly file after it is built:
 
-- **Work.** Every loop, every long function and every bulk copy takes from a counter. Each call of the API starts with a full counter. At
-  zero the engine traps. So no input can make a call run forever, and the same file gives the same result on every machine.
+- **Work.** Every loop, every long function and every bulk copy takes from a counter. Each call of the API starts with a full counter, however
+  many steps it has inside. What a callback such as `onProgress` does has a counter of its own. At zero the engine traps. So no input can make a call run forever, and the same file gives the same result on every machine.
 - **Memory.** The one instruction that asks for more memory is replaced by one that knows a ceiling.
+
+JavaScript has no such counter. So the TypeScript part does no work that grows faster than its input, and one call hands out a limited amount of text.
+
+## Arguments
+
+A text becomes two numbers for the engine, a place and a length. If a number came instead, everything after it would be read from the wrong place.
+TypeScript prevents that, but not everyone uses it, and some values come out of JSON. So [src/check.ts](../src/check.ts) compares every argument of
+every call with what the engine takes, and a wrong one is an `ArgumentError`.
 
 ## No imports
 
