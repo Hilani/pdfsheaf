@@ -113,6 +113,8 @@ export interface Word {
   font: string;
   /** Number of the line in drawing order. */
   line: number;
+  /** Degrees counter-clockwise by which the text is turned on the unrotated page. Ordinary text has 0. */
+  angle: number;
 }
 
 export interface SearchHit {

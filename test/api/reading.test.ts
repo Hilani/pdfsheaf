@@ -134,6 +134,12 @@ describe("text", () => {
     expect(one?.rect.y0).toBeLessThan(700);
     expect(one?.rect.y1).toBeGreaterThan(700);
     expect(two?.rect.x0).toBeGreaterThan(one?.rect.x1 ?? 0);
+    expect(one?.angle).toBe(0);
+    const doc = await PDF.open(hello());
+    for (const rotate of [30, 90, 180, -90]) {
+      doc.label("turned", { pages: 0, rotate, position: "center" });
+      expect(doc.page(0).words().at(-1)?.angle).toBeCloseTo(rotate === 180 ? 180 : rotate, 1);
+    }
   });
 
   it("survives a byte order mark at the start of a page", async () => {

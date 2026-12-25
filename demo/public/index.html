@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types demo-worker">
+<title>pdfsheaf: work on a PDF in your browser</title>
+<meta name="description" content="Search, merge, turn, label, fill, encrypt and clean PDFs. Everything happens in your browser and nothing is uploaded.">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./style.css">
+<script type="module" src="./app.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="./"><img src="./icon.svg" alt="" width="28" height="28">pdfsheaf</a>
+  <p id="name"></p>
+  <div class="actions">
+    <button type="button" id="another">Open another</button>
+    <button type="button" id="save" class="main">Save PDF</button>
+  </div>
+</header>
+
+<main id="start">
+  <div class="intro">
+    <h1>Work on a PDF without sending it anywhere</h1>
+    <p>Search it, merge it, turn pages, add labels, fill in forms, set a password or take out scripts. The work happens in this browser tab. This page has no server to send your file to.</p>
+  </div>
+  <div class="drop">
+    <p>Drop a PDF here</p>
+    <button type="button" id="choose" class="main">Choose a file</button>
+    <button type="button" id="sample" class="link">Make a sample instead</button>
+  </div>
+</main>
+
+<main id="desk">
+  <nav aria-label="Pages"><ol id="stack"></ol></nav>
+  <div class="middle">
+    <div id="sheet"></div>
+    <p class="caption">This shows the words where they are. pdfsheaf does not draw pages, so pictures, lines and fonts are missing here. They are still in your PDF.</p>
+  </div>
+  <div id="tabs" role="tablist" aria-label="Tools" aria-orientation="vertical"></div>
+  <section id="panel" role="tabpanel"></section>
+</main>
+
+<p id="status" role="status" aria-live="polite"></p>
+<input type="file" id="file" accept=".pdf,application/pdf" multiple hidden>
+
+<dialog id="password">
+  <form method="dialog">
+    <h2>Password</h2>
+    <p id="password-text"></p>
+    <label class="field"><span>Password</span><input id="password-input" type="password" autocomplete="off"></label>
+    <div class="buttons"><button value="open" class="main">Open</button><button value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="save-dialog">
+  <form method="dialog">
+    <h2>Save PDF</h2>
+    <label class="field"><span>Password to open it, if you want one</span><input id="save-password" type="password" autocomplete="new-password" maxlength="100"></label>
+    <label class="check"><input id="save-print" type="checkbox" checked><span>Allow printing</span></label>
+    <p class="about">A password encrypts the file with AES-256. The encryption code has not been audited. If you lose the password, nobody can open the file.</p>
+    <div class="buttons"><button value="save" class="main">Save</button><button value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+</body>
+</html>

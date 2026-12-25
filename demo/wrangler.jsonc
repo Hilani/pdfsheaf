@@ -1,0 +1,6 @@
+{
+  // Static files only: there is no Worker code, so nothing can receive a PDF.
+  "name": "pdfsheaf-demo",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist" }
+}

@@ -710,10 +710,11 @@ export class Page {
   words(): Word[] {
     const raw = this.#core.json<{
       fonts: string[];
-      words: { text: string; x0: number; y0: number; x1: number; y1: number; size: number; line: number; font: number }[];
+      words: { text: string; x0: number; y0: number; x1: number; y1: number; size: number; line: number; font: number; ux: number; uy: number }[];
     }>("words", this.#here());
     return raw.words.map((w) => ({
       text: w.text, rect: { x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1 }, size: w.size, font: raw.fonts[w.font] ?? "", line: w.line,
+      angle: Math.round((Math.atan2(w.uy, w.ux) * 1800) / Math.PI) / 10 || 0,
     }));
   }
 

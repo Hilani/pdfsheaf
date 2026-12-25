@@ -155,6 +155,8 @@ pub struct Word {
     pub line: u64
     /// Index into the page's font names.
     pub font: u64
+    /// Direction of the text, one unit long.
+    pub ux: f64, pub uy: f64
 }
 
 priv fn round3(v: f64) -> f64 {
@@ -181,6 +183,8 @@ pub fn PageText.words(t: PageText) -> Vec<Word> {
     let size = 0.0
     let font: u64 = 0
     let line: u64 = 0
+    let way_x = 1.0
+    let way_y = 0.0
     for i in 0..=t.glyphs.len() {
         let stop = i == t.glyphs.len()
         if !stop && gaps[i] == Gap.Drop { continue }
@@ -188,14 +192,14 @@ pub fn PageText.words(t: PageText) -> Vec<Word> {
         if cut && text != "" {
             out.push(Word {
                 text: std.mem.replace(mut text, ""), x0: round3(area.x0), y0: round3(area.y0), x1: round3(area.x1),
-                y1: round3(area.y1), size: round3(size), line, font,
+                y1: round3(area.y1), size: round3(size), line, font, ux: round3(way_x), uy: round3(way_y),
             })
         }
         if stop { break }
         let g = t.glyphs[i]
         if gaps[i] == Gap.Line && out.len() > 0 && out[out.len() - 1].line == line { line += 1 }
         if g.ch == 0 || is_blank(g.ch) { continue }
-        if text == "" { area = g.box_of(); size = g.size.to_f64(); font = g.font.to_u64() } else { area = area.union(g.box_of()) }
+        if text == "" { area = g.box_of(); size = g.size.to_f64(); font = g.font.to_u64(); way_x = g.ux.to_f64(); way_y = g.uy.to_f64() } else { area = area.union(g.box_of()) }
         t.push_char(mut text, g.ch)
     }
     out
