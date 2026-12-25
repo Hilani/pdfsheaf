@@ -191,6 +191,7 @@ export class Core {
 
   /** Object numbers of the pages, in order. */
   get pages(): readonly number[] {
+    this.engine.check();
     this.#pages ??= this.json<number[]>("pages");
     return this.#pages;
   }
@@ -202,7 +203,8 @@ export class Core {
   }
 
   indexOf(page: number): number {
-    this.#places ??= new Map(this.pages.map((num, i) => [num, i]));
+    const pages = this.pages;
+    this.#places ??= new Map(pages.map((num, i) => [num, i]));
     return this.#places.get(page) ?? -1;
   }
 

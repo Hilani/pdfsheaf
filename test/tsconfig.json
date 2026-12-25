@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "types": ["node"],
+    "paths": { "pdfsheaf": ["../dist/index.d.ts"] }
+  },
+  "include": [".", "../vitest.config.ts"]
+}

@@ -78,9 +78,14 @@ export class Engine {
     return this.#failure instanceof ClosedError;
   }
 
+  /** Throws when the document was closed or lost. */
+  check(): void {
+    this.#alive();
+  }
+
   /** Lets go of the instance. The garbage collector takes its memory. */
   close(): void {
-    this.#failure ??= new ClosedError();
+    this.#failure = new ClosedError();
     this.#x = undefined;
   }
 

@@ -525,7 +525,7 @@ export class PDF {
    * how long it takes.
    */
   encrypt(options: EncryptOptions): void {
-    this.#core.engine.spend(() => {});
+    this.#core.engine.check();
     const user = options.userPassword ?? "";
     const owner = options.ownerPassword ?? "";
     if (user === "" && owner === "") throw new ArgumentError("encryption needs a user password, an owner password or both");
@@ -545,7 +545,7 @@ export class PDF {
    * not need this for that.
    */
   decrypt(): void {
-    this.#core.engine.spend(() => {});
+    this.#core.engine.check();
     this.#core.lock = undefined;
   }
 

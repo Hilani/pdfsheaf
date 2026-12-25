@@ -1,14 +1,49 @@
 {
   "name": "pdfsheaf",
   "version": "0.1.0",
-  "private": true,
+  "description": "Read, search, merge, split, stamp, fill, encrypt and clean PDFs in Node.js, browsers and Cloudflare Workers. One small WebAssembly file, no dependencies.",
+  "keywords": ["pdf", "merge", "split", "extract", "text", "search", "forms", "encrypt", "sanitize", "stamp", "watermark", "wasm", "webassembly", "cloudflare-workers", "edge", "browser"],
+  "license": "BSD-3-Clause",
+  "author": "Ahmad (https://github.com/Hilani)",
+  "repository": { "type": "git", "url": "git+https://github.com/Hilani/pdfsheaf.git" },
+  "homepage": "https://github.com/Hilani/pdfsheaf#readme",
+  "bugs": "https://github.com/Hilani/pdfsheaf/issues",
   "type": "module",
+  "sideEffects": ["./dist/node.js", "./dist/browser.js", "./dist/workerd.js", "./dist/cjs/index.js", "./dist/cli.js"],
+  "engines": { "node": ">=20" },
+  "bin": { "pdfsheaf": "dist/cli.js" },
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/node.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "workerd": { "types": "./dist/index.d.ts", "default": "./dist/workerd.js" },
+      "browser": { "types": "./dist/index.d.ts", "default": "./dist/browser.js" },
+      "node": {
+        "import": { "types": "./dist/index.d.ts", "default": "./dist/node.js" },
+        "require": { "types": "./dist/cjs/index.d.ts", "default": "./dist/cjs/index.js" }
+      },
+      "default": { "types": "./dist/index.d.ts", "default": "./dist/browser.js" }
+    },
+    "./workerd": { "types": "./dist/index.d.ts", "default": "./dist/workerd.js" },
+    "./browser": { "types": "./dist/index.d.ts", "default": "./dist/browser.js" },
+    "./pdfsheaf.wasm": "./dist/pdfsheaf.wasm",
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "README.md", "CHANGELOG.md", "SECURITY.md", "LICENSE", "THIRD_PARTY.md", "licenses"],
+  "publishConfig": { "access": "public", "provenance": true },
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "build:wasm": "node tools/build-wasm.mjs",
+    "check": "tsc -p . && tsc -p test",
+    "test": "vitest run",
+    "lint:package": "publint --strict && attw --pack . --exclude-entrypoints ./pdfsheaf.wasm"
+  },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.6",
     "@cloudflare/vitest-plugin": "1.13.2",
     "@types/node": "22.20.8",
     "@vitest/browser-playwright": "4.1.12",
-    "binaryen": "130.0.0",
     "esbuild": "0.28.1",
     "playwright": "1.63.0",
     "publint": "0.3.25",

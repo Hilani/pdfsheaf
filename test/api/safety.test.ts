@@ -1,0 +1,179 @@
+import { ArgumentError, ClosedError, LimitError, PDF, PasswordError, PdfError } from "pdfsheaf";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { encrypted } from "../fixtures.js";
+import { form, hello, includes, pages, pdf, stream } from "../samples.js";
+
+const unbase64 = (text: string): Uint8Array => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+const deflate = async (data: Uint8Array<ArrayBuffer>): Promise<string> => {
+  const packed = new Response(new Blob([data]).stream().pipeThrough(new CompressionStream("deflate")));
+  return new Uint8Array(await packed.arrayBuffer()).reduce((s, b) => s + String.fromCharCode(b), "");
+};
+
+describe("encryption", () => {
+  it("writes AES-256 that needs the password", async () => {
+    const doc = await PDF.open(hello());
+    doc.encrypt({ userPassword: "öppna", ownerPassword: "ägare", permissions: { print: false, copy: false } });
+    const bytes = doc.save({ compact: false });
+    expect(includes(bytes, "Hello")).toBe(false);
+    await expect(PDF.open(bytes)).rejects.toMatchObject({ name: "PasswordError", code: "password_needed" });
+    await expect(PDF.open(bytes, { password: "x" })).rejects.toMatchObject({ code: "password_wrong" });
+    const user = await PDF.open(bytes, { password: "öppna" });
+    expect(user.info()).toMatchObject({ encrypted: true, encryption: "AES-256", access: "user", permissions: { print: false, copy: false, modify: true } });
+    expect(user.text()).toContain("Hello world");
+    expect((await PDF.open(bytes, { password: "ägare" })).info().access).toBe("owner");
+    // The same password typed on a system that takes letters apart.
+    expect((await PDF.open(bytes, { password: "öppna".normalize("NFD") })).pageCount).toBe(3);
+  });
+
+  it("never uses the same random bytes twice", async () => {
+    const doc = await PDF.open(hello());
+    doc.encrypt({ userPassword: "a" });
+    const [one, two] = [doc.save(), doc.save()];
+    expect(one).not.toEqual(two);
+    expect((await PDF.open(two, { password: "a" })).pageCount).toBe(3);
+  });
+
+  it("saves without encryption unless asked", async () => {
+    const doc = await PDF.open(hello());
+    doc.encrypt({ userPassword: "a" });
+    const locked = await PDF.open(doc.save(), { password: "a" });
+    expect((await PDF.open(locked.save())).info().encrypted).toBe(false);
+    doc.decrypt();
+    expect((await PDF.open(doc.save())).info().encrypted).toBe(false);
+  });
+
+  it("opens with only an owner password set, and keeps permissions honest", async () => {
+    const doc = await PDF.open(hello());
+    doc.encrypt({ ownerPassword: "boss", permissions: { modify: false } });
+    expect((await PDF.open(doc.save())).info()).toMatchObject({ access: "user", permissions: { modify: false, print: true } });
+    for (const bad of [{}, { userPassword: "a", permissions: { print: false } }, { userPassword: "a", ownerPassword: "a", permissions: { print: false } }, { userPassword: "x".repeat(128) }]) {
+      expect(() => doc.encrypt(bad)).toThrow(ArgumentError);
+    }
+  });
+
+  it("reads files that qpdf encrypted, old methods included", async () => {
+    for (const [name, file] of Object.entries(encrypted)) {
+      const bytes = unbase64(file.data);
+      await expect(PDF.open(bytes), name).rejects.toThrow(PasswordError);
+      for (const [password, access] of [[file.user, "user"], [file.owner, "owner"]] as const) {
+        const doc = await PDF.open(bytes, { password });
+        expect(doc.info(), name).toMatchObject({ encrypted: true, encryption: file.method, access });
+        expect(doc.text(), name).toContain("Hello world");
+      }
+    }
+  });
+
+  describe("without a random source", () => {
+    afterEach(() => void vi.unstubAllGlobals());
+    it("fails, and does not make do", async () => {
+      const doc = await PDF.open(hello());
+      doc.encrypt({ userPassword: "a" });
+      vi.stubGlobal("crypto", undefined);
+      expect(() => doc.save()).toThrow(/getRandomValues/);
+      expect(() => doc.encrypt({ userPassword: "a" })).toThrow(PdfError);
+      vi.stubGlobal("crypto", {});
+      expect(() => doc.save()).toThrow(/getRandomValues/);
+    });
+  });
+});
+
+describe("limits", () => {
+  it("stop a decompression bomb in a content stream, and the document lives on", async () => {
+    const bomb = await deflate(new Uint8Array(40 << 20).fill(32));
+    const doc = await PDF.open(pages(["x"], "", [stream(bomb, "/Filter/FlateDecode")]).slice(), { limits: { stream: 1 << 20 } });
+    expect(doc.pageCount).toBe(1);
+    const bad = pdf([
+      "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R 5 0 R]/Count 2/MediaBox[0 0 9 9]>>",
+      "<</Type/Page/Parent 2 0 R/Contents 4 0 R>>", stream(bomb, "/Filter/FlateDecode"), "<</Type/Page/Parent 2 0 R>>",
+    ]);
+    const small = await PDF.open(bad, { limits: { stream: 1 << 20 } });
+    expect(() => small.page(0).text()).toThrow(LimitError);
+    expect(small.page(1).text()).toBe("");
+    expect(small.closed).toBe(false);
+  });
+
+  it("stop at the memory ceiling, and only that document is lost", async () => {
+    const other = await PDF.open(hello());
+    const bomb = await deflate(new Uint8Array(100 << 20));
+    const doc = await PDF.open(pdf([
+      "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>", "<</Type/Page/Parent 2 0 R/Contents 4 0 R>>",
+      stream(bomb, "/Filter/FlateDecode"),
+    ]), { limits: { memory: 16 << 20 } });
+    expect(() => doc.text()).toThrow(expect.objectContaining({ name: "LimitError", limit: "memory" }));
+    expect(() => doc.pageCount || doc.text()).toThrow(expect.objectContaining({ name: "LimitError", limit: "memory" }));
+    expect(() => doc.save()).toThrow(/lost in an earlier call/);
+    expect(doc.closed).toBe(false);
+    doc.close();
+    expect(() => doc.save()).toThrow(ClosedError);
+    expect(other.text()).toContain("Hello");
+  });
+
+  it("stop endless work", async () => {
+    // Forms that draw each other many times: 40 lines that would run for ages.
+    const level = (n: number): string => stream(`/F${n + 1} Do `.repeat(60), `/Type/XObject/Subtype/Form/BBox[0 0 9 9]/Resources<</XObject<</F${n + 1} ${5 + n} 0 R>>>>`);
+    const bytes = pdf([
+      "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>",
+      "<</Type/Page/Parent 2 0 R/Contents 4 0 R/Resources<</XObject<</F1 5 0 R>>>>>>", stream("/F1 Do"),
+      ...Array.from({ length: 20 }, (_, i) => level(i + 1)), stream("", "/Type/XObject/Subtype/Form/BBox[0 0 9 9]"),
+    ]);
+    const doc = await PDF.open(bytes, { limits: { work: 20 } });
+    expect(() => doc.text()).toThrow(expect.objectContaining({ name: "LimitError", limit: "work" }));
+  });
+
+  it("count objects", async () => {
+    await expect(PDF.open(pages(Array.from({ length: 60 }, () => "x")), { limits: { objects: 100 } })).rejects.toMatchObject({ limit: "content" });
+  });
+
+  it("stop nesting", async () => {
+    const deep = `${"[".repeat(5000)}${"]".repeat(5000)}`;
+    await expect(PDF.open(pages(["x"], "", [deep]))).rejects.toThrow(LimitError);
+    const loop = pdf(["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[2 0 R 2 0 R 3 0 R]/Count 3>>", "<</Type/Pages/Kids[2 0 R]>>"]);
+    expect((await PDF.open(loop)).pageCount).toBe(0);
+  });
+
+  it("refuse a file that does not fit", async () => {
+    await expect(PDF.open(new Uint8Array(8 << 20), { limits: { memory: 4 << 20 } })).rejects.toMatchObject({ limit: "memory" });
+  });
+});
+
+describe("lifetime", () => {
+  it("ends with close", async () => {
+    const doc = await PDF.open(form());
+    const page = doc.page(0);
+    const [field] = doc.fields();
+    doc.close();
+    doc.close();
+    expect(doc.closed).toBe(true);
+    expect(field?.name).toBe("name");
+    for (const use of [
+      () => doc.pageCount, () => doc.pages, () => doc.info(), () => doc.text(), () => doc.save(), () => page.text(), () => page.index,
+      () => doc.encrypt({ userPassword: "a" }), () => doc.label("x"), () => doc.append(hello()),
+    ]) expect(use).toThrow(ClosedError);
+    const other = await PDF.open(hello());
+    expect(() => other.append(doc)).toThrow(ClosedError);
+    expect(other.pageCount).toBe(3);
+  });
+
+  it("works with using", async () => {
+    let kept: PDF;
+    {
+      using doc = await PDF.open(hello());
+      kept = doc;
+      expect(doc.pageCount).toBe(3);
+    }
+    expect(kept.closed).toBe(true);
+  });
+
+  it("allows a callback to use the document", async () => {
+    const doc = await PDF.open(hello());
+    const seen: string[] = [];
+    doc.text({ onProgress: (n) => seen.push(doc.page(n - 1).text(), String(doc.search("page").length)) });
+    expect(seen).toEqual(["Hello world", "2", "Second page", "2", "Third page", "2"]);
+  });
+
+  it("keeps documents apart", async () => {
+    const docs = await Promise.all(Array.from({ length: 30 }, (_, i) => PDF.open(pages([`Number ${i}`]))));
+    docs.forEach((doc, i) => { if (i % 3 === 0) doc.close(); });
+    docs.forEach((doc, i) => { if (i % 3 !== 0) expect(doc.text()).toBe(`Number ${i}`); });
+  });
+});
