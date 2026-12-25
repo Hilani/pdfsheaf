@@ -136,6 +136,7 @@ pub fn Doc.set_value(mut d: Doc, num: u32, path: str, move val: Option<Obj>) fai
         d.put(num, move val ?? Obj.Null)?
         return
     }
+    d.note(i)
     let o = std.mem.replace(mut d.objs[i], .Null)
     let page = o is .Dict(x) && is_named(x, "Type", "Page")
     let done = put_in(mut o, path, move val)
@@ -202,6 +203,7 @@ pub fn Doc.set_stream_data(mut d: Doc, num: u32, data: [u8]) fails { Error } {
     for key in ["Filter", "DecodeParms", "F", "DP"] { let _ = dict.remove(key) }
     let small = if data.len() > 128 { deflate(data, 6) } else { data.to_vec() }
     if small.len() < data.len() { dict.set("Filter", .Name("FlateDecode")) } else { small = data.to_vec() }
+    d.note(i)
     d.objs[i] = .Stream(Stream { dict, data: .Owned(small) })
     d.edits += 1
 }

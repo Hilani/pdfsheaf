@@ -205,6 +205,16 @@ pub fn c_add(h: u64, value: [u8]) -> i64 {
 @export("bpdf_data")
 pub fn c_data(h: u64, num: u32, flags: u32) -> i64 { with(h) { mut s => try { s.doc.stream_data(num, (flags & 1) != 0)? } } }
 
+// ---- Changes that may fail half way ----------------------------------------------------------
+
+/// Remembers the state of the document, for `bpdf_end_change`.
+@export("bpdf_begin_change")
+pub fn c_begin_change(h: u64) -> i64 { with(h) { mut s => try { s.doc.need_open()?; s.doc.begin_change(); [] } } }
+
+/// Keeps the changes since then (1), or takes them all back (0).
+@export("bpdf_end_change")
+pub fn c_end_change(h: u64, keep: u32) -> i64 { with(h) { mut s => { s.doc.end_change(keep != 0); .Ok([]) } } }
+
 // ---- Pages -----------------------------------------------------------------------------------
 
 /// The object numbers of all pages.

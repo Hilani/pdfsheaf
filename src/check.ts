@@ -25,7 +25,7 @@ export const kindOf = (value: unknown): string => (value === null ? "null" : Arr
 
 /** What the functions of the engine take after the handle: names, each with one letter for its kind. */
 const SIGNATURES: Record<string, string> = {
-  feed: "part:s", open: "password:s id:N stream:N objects:N", new: "id:N stream:N objects:N", unlock: "password:s", info: "",
+  feed: "part:s", open: "password:s id:N stream:N objects:N", new: "id:N stream:N objects:N", unlock: "password:s", info: "", begin_change: "", end_change: "keep:n",
   save: "flags:n user:s owner:s permissions:I seed:s", dedupe: "", get: "object:n path:s follow:n", set: "object:n path:s value:s",
   remove: "object:n path:s", add: "value:s", data: "object:n decoded:n", pages: "", set_pages: "pages:U", box: "object:n name:s",
   add_blank: "at:N width:f height:f", append: "source:I pages:B at:N title:s flags:n", stamp: "page:n source:I from:n look:F flags:n",

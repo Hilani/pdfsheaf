@@ -15,6 +15,7 @@ pub fn Doc.strip(mut d: Doc, num: u32, text: bool, images: bool) fails { Error }
     d.set_content(num, move code)?
     // A page thumbnail is a picture of what was removed.
     let _ = d.drop_key(num, "Thumb")
+    if text { d.mute_structure(num) }
 }
 
 /// Resources without the images, and with rewritten forms, patterns and masks.
@@ -27,6 +28,15 @@ priv fn Doc.strip_resources(mut d: Doc, mut s: Stripper, res: Dict, depth: u64) 
         }
     }
     if patterns.len() > 0 { out.set("Pattern", .Dict(move patterns)) }
+    if s.text && d.get_dict(res, "Properties") is .Some(list) {
+        // Properties of marked content can repeat the text. Those of layers cannot.
+        let kept = Dict.new()
+        for e in list.items {
+            let layer = as_dict(d.resolve(e.val)) is .Some(x) && (is_named(x, "Type", "OCG") || is_named(x, "Type", "OCMD"))
+            if layer { kept.set(e.key, e.val.clone()) }
+        }
+        out.set("Properties", .Dict(move kept))
+    }
     let states = if d.get_dict(res, "ExtGState") is .Some(x) { x.to_owned() } else { Dict.new() }
     for i in 0..states.items.len() {
         let state = if as_dict(d.resolve(states.items[i].val)) is .Some(x) { x.to_owned() } else { continue }

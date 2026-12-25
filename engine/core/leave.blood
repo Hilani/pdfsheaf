@@ -2,7 +2,7 @@
 /// are only there, and what the structure tree says about it.
 namespace bpypdf
 
-/// Calls for every annotation that page `num` lists by reference.
+/// The annotations that page `num` lists by reference.
 pub fn Doc.annots_of(d: Doc, num: u32) -> Vec<u32> {
     let out: Vec<u32> = []
     if as_dict(d.at(num)) is .Some(p) && d.get(p, "Annots") is .Array(xs) {
@@ -11,45 +11,70 @@ pub fn Doc.annots_of(d: Doc, num: u32) -> Vec<u32> {
     out
 }
 
+/// Whether an object can be the annotation it is listed as. A damaged file can list anything.
+priv fn Doc.is_annot(d: Doc, num: u32) -> bool {
+    let .Dict(x) = d.at(num) else { return false }
+    if !x.has("Subtype") && !x.has("Rect") { return false }
+    let kind = d.get_name(x, "Type")
+    kind == "" || kind == "Annot"
+}
+
 /// Empties the annotations of the pages in `gone`, which are no longer in `d.pages`, and takes the
 /// fields out of the form that had no other place.
 pub fn Doc.drop_annots(mut d: Doc, gone: [u32]) {
+    let left: Set<u32> = Set.new()
+    for p in gone { let _ = left.insert(p) }
     let out: Set<u32> = Set.new()
-    for p in gone { for a in d.annots_of(p) { let _ = out.insert(a) } }
-    if out.len() == 0 { return }
+    for p in gone { for a in d.annots_of(p) { if d.is_annot(a) { let _ = out.insert(a) } } }
     // Two pages can list the same annotation.
-    for p in d.pages { for a in d.annots_of(p) { let _ = out.remove(a) } }
-    let form = if d.root() is .Some(r) && ref_of(r, "AcroForm") is .Some(n) { n } else { 0 }
-    let holder = if form != 0 { form } else if ref_of(d.trailer, "Root") is .Some(n) { n } else { 0 }
+    if !out.is_empty() { for p in d.pages { for a in d.annots_of(p) { let _ = out.remove(a) } } }
     let list = if d.form() is .Some(f) && d.get(f, "Fields") is .Array(xs) { xs.clone() } else { [] }
     let kept: Vec<Obj> = []
     let seen: Set<u32> = Set.new()
-    for o in list { if !(o is .Ref { num, .. }) || d.field_stays(num, out, mut seen, 0) { kept.push(o.clone()) } }
-    if kept.len() < list.len() {
-        if form != 0 { let _ = d.set_key(form, "Fields", .Array(move kept)) }
-        else if d.form() is .Some(f) {
-            let g = f.to_owned()
-            g.set("Fields", .Array(move kept))
-            let _ = d.set_key(holder, "AcroForm", .Dict(move g))
-        }
+    for o in list { if !(o is .Ref { num, .. }) || d.field_stays(num, out, left, mut seen, 0) { kept.push(o.clone()) } }
+    let fewer = kept.len() < list.len()
+    d.edit_form() { mut f =>
+        if fewer { f.set("Fields", .Array(kept.clone())) }
+        // The XML copy of the form repeats what was in its fields, on every page.
+        let _ = f.remove("XFA")
     }
     for n in out.items() {
         // A field that still has other places stays, even if it looks like an annotation too.
         if as_dict(d.at(n)) is .Some(x) && x.has("Kids") { continue }
-        if d.slot(n) is .Some(i) { d.objs[i] = Obj.Null }
+        d.wipe(n)
     }
+    // Pages that come later must not find what is empty now.
+    d.imports.clear()
     d.edits += 1
 }
 
-/// Takes the places in `out` from field `num`. False when nothing is left of it.
-priv fn Doc.field_stays(mut d: Doc, num: u32, out: Set<u32>, mut seen: Set<u32>, depth: u64) -> bool {
+/// Runs `f` on the form dictionary, wherever it is.
+pub fn Doc.edit_form(mut d: Doc, f: (mut Dict) -> ()) {
+    let root = ref_of(d.trailer, "Root") ?? return
+    let form = if d.form() is .Some(x) { x.to_owned() } else { return }
+    f(mut form)
+    let num = if as_dict(d.at(root)) is .Some(r) { ref_of(r, "AcroForm") ?? 0 } else { 0 }
+    if num != 0 { let _ = try d.put(num, .Dict(move form)) } else { let _ = d.set_key(root, "AcroForm", .Dict(move form)) }
+}
+
+/// Takes the places in `out` from field `num`, and those that say that they are on a page in `gone`.
+/// False when nothing is left of it.
+priv fn Doc.field_stays(mut d: Doc, num: u32, out: Set<u32>, gone: Set<u32>, mut seen: Set<u32>, depth: u64) -> bool {
     if depth > MAX_DEPTH || !seen.insert(num) { return true }
-    let kids = if as_dict(d.at(num)) is .Some(x) && d.get(x, "Kids") is .Array(xs) { xs.clone() } else { return !out.contains(num) }
-    let keep: Vec<bool> = [!(k is .Ref { num, .. }) || d.field_stays(num, out, mut seen, depth + 1) for k in kids]
+    let kids: Vec<Obj> = []
+    if as_dict(d.at(num)) is .Some(x) {
+        if d.get(x, "Kids") is .Array(xs) { kids = xs.clone() } else {
+            if out.contains(num) { return false }
+            if ref_of(x, "P") is .Some(p) && gone.contains(p) { d.wipe(num); return false }
+            return true
+        }
+    } else { return !out.contains(num) }
+    let keep: Vec<bool> = []
+    for k in kids { keep.push(!(k is .Ref { num, .. }) || d.field_stays(num, out, gone, mut seen, depth + 1)) }
     let left: u64 = 0
     for k in keep { if k { left += 1 } }
     if left == kids.len() { return true }
-    if left == 0 { if d.slot(num) is .Some(i) { d.objs[i] = Obj.Null }; return false }
+    if left == 0 { d.wipe(num); return false }
     d.set_kids(num, kids, keep)
     true
 }
@@ -69,63 +94,83 @@ pub fn Doc.set_kids(mut d: Doc, num: u32, kids: Vec<Obj>, keep: Vec<bool>) {
 
 // ---- The structure tree ----------------------------------------------------------------------
 
-/// Takes out the parts of the structure tree that are about pages in `d.gone`. They can repeat the
-/// text of the page.
+/// A walk through the structure tree. `cut` takes out what is about the pages. Otherwise only the
+/// texts that can repeat what is on them go. `lost` says that something went.
+priv struct Trim { pages: Set<u32>, cut: bool, seen: Set<u32>, lost: bool }
+
+/// Takes out the parts of the structure tree that are about removed pages. They can repeat the text
+/// of the page.
 pub fn Doc.trim_structure(mut d: Doc) {
     if d.gone.len() == d.trimmed { return }
     d.trimmed = d.gone.len()
-    let top = if d.root() is .Some(r) { ref_of(r, "StructTreeRoot") ?? 0 } else { 0 }
-    let root = ref_of(d.trailer, "Root") ?? return
-    if as_dict(d.at(top)).is_none() { let _ = d.drop_key(root, "StructTreeRoot"); return }
-    let seen: Set<u32> = Set.new()
-    let gone = std.mem.take(mut d.gone)
-    let left = d.trim_node(.Ref { num: top, gen: 0 }, 0, gone, mut seen, 0)
-    d.gone = move gone
-    if left is .None { let _ = d.drop_key(root, "StructTreeRoot") }
+    d.trim_resources()
+    d.walk_structure(d.gone.clone(), true)
 }
 
-/// A node of the structure tree without the parts about pages that are gone, or nothing when no
-/// other part is left. `page` is the page that the node above is on.
-priv fn Doc.trim_node(mut d: Doc, move o: Obj, page: u32, gone: Set<u32>, mut seen: Set<u32>, depth: u64) -> Option<Obj> {
+/// Takes the texts out of the structure tree that can repeat what is on page `num`.
+pub fn Doc.mute_structure(mut d: Doc, num: u32) {
+    let pages: Set<u32> = Set.new()
+    let _ = pages.insert(num)
+    d.walk_structure(move pages, false)
+}
+
+priv fn Doc.walk_structure(mut d: Doc, move pages: Set<u32>, cut: bool) {
+    let top = if d.root() is .Some(r) { ref_of(r, "StructTreeRoot") ?? 0 } else { 0 }
+    let root = ref_of(d.trailer, "Root") ?? return
+    let t = Trim { pages: move pages, cut, seen: Set.new(), lost: false }
+    if as_dict(d.at(top)).is_none() || d.trim_node(mut t, .Ref { num: top, gen: 0 }, 0, 0) is .None { let _ = d.drop_key(root, "StructTreeRoot") }
+}
+
+/// A node of the structure tree after the walk, or nothing when no part of it is left. `page` is the
+/// page that the node above is on.
+priv fn Doc.trim_node(mut d: Doc, mut t: Trim, move o: Obj, page: u32, depth: u64) -> Option<Obj> {
+    if depth > MAX_DEPTH { t.lost = true; return .None }
     match move o {
-        .Int(n) => if gone.contains(page) { .None } else { .Some(.Int(n)) }
+        .Int(n) => {
+            if t.pages.contains(page) { t.lost = true; if t.cut { return .None } }
+            .Some(.Int(n))
+        }
         .Ref { num, gen } => {
-            if depth > MAX_DEPTH { return .None }
-            if !seen.insert(num) { return if d.at(num) is .Null { Option<Obj>.None } else { .Some(.Ref { num, gen }) } }
+            if !t.seen.insert(num) { return if d.at(num) is .Null { Option<Obj>.None } else { .Some(.Ref { num, gen }) } }
             let x = if d.at(num) is .Dict(y) { y.clone() } else { return .None }
-            let left = d.trim_dict(move x, page, gone, mut seen, depth)
-            let i = d.slot(num) ?? return .None
-            if move left is .Some(y) { d.objs[i] = .Dict(move y); .Some(.Ref { num, gen }) } else { d.objs[i] = Obj.Null; .None }
+            let before = x.len()
+            let was = std.mem.replace(mut t.lost, false)
+            let left = d.trim_dict(mut t, move x, page, depth)
+            let changed = t.lost
+            t.lost = t.lost || was
+            if move left is .Some(y) {
+                if changed || y.len() != before { let _ = try d.put(num, .Dict(move y)) }
+                .Some(.Ref { num, gen })
+            } else { d.wipe(num); .None }
         }
-        .Dict(x) => {
-            if depth > MAX_DEPTH { return .None }
-            if move d.trim_dict(move x, page, gone, mut seen, depth) is .Some(y) { .Some(.Dict(move y)) } else { .None }
-        }
+        .Dict(x) => if move d.trim_dict(mut t, move x, page, depth) is .Some(y) { .Some(.Dict(move y)) } else { .None }
         _ => .None
     }
 }
 
-priv fn Doc.trim_dict(mut d: Doc, move x: Dict, above: u32, gone: Set<u32>, mut seen: Set<u32>, depth: u64) -> Option<Dict> {
+priv fn Doc.trim_dict(mut d: Doc, mut t: Trim, move x: Dict, above: u32, depth: u64) -> Option<Dict> {
     let y = move x
     let page = ref_of(y, "Pg") ?? above
+    let here = t.pages.contains(page)
     let kind = d.get_name(y, "Type").clone()
     if kind == "MCR" || kind == "OBJR" {
-        if gone.contains(page) || kind == "OBJR" && d.get(y, "Obj") is .Null { return .None }
+        if here || kind == "OBJR" && d.get(y, "Obj") is .Null { t.lost = true; if t.cut { return .None } }
         return .Some(move y)
     }
-    if !y.has("K") { return if gone.contains(page) && kind != "StructTreeRoot" { Option<Dict>.None } else { .Some(move y) } }
-    let kids: Vec<Obj> = if d.get(y, "K") is .Array(xs) && !(y.get("K") is .Some(k) && k is .Ref { num, .. } && d.at(num) is .Dict(_)) { xs.clone() } else if y.get("K") is .Some(k) { [k.to_owned()] } else { [] }
-    let had = kids.len()
-    let left: Vec<Obj> = []
-    // Whether text of its own is gone, and not only an element below it.
-    let own = false
-    for k in move kids {
-        let direct = k is .Int(_) || as_dict(d.resolve(k)) is .Some(z) && (is_named(z, "Type", "MCR") || is_named(z, "Type", "OBJR"))
-        if move d.trim_node(move k, page, gone, mut seen, depth + 1) is .Some(v) { left.push(move v) } else if direct { own = true }
+    if !y.has("K") {
+        if here && kind != "StructTreeRoot" { t.lost = true; if t.cut { return .None } }
+    } else {
+        // One kid, or a list of them that can be an object of its own.
+        let kids: Vec<Obj> = if d.get(y, "K") is .Array(xs) { xs.clone() } else if y.get("K") is .Some(k) { [k.to_owned()] } else { [] }
+        let had = kids.len()
+        let left: Vec<Obj> = []
+        for k in move kids { if move d.trim_node(mut t, move k, page, depth + 1) is .Some(v) { left.push(move v) } }
+        if had > 0 && left.is_empty() { return .None }
+        if left.len() < had { y.set("K", .Array(move left)) }
     }
-    if had > 0 && left.is_empty() { return .None }
-    if own { for key in ["Alt", "ActualText", "E", "T"] { let _ = y.remove(key) } }
-    if ref_of(y, "Pg") is .Some(p) && gone.contains(p) { let _ = y.remove("Pg") }
-    if left.len() < had { y.set("K", .Array(move left)) }
+    if t.lost {
+        for key in ["Alt", "ActualText", "E"] { let _ = y.remove(key) }
+        if t.cut && ref_of(y, "Pg") is .Some(p) && t.pages.contains(p) { let _ = y.remove("Pg") }
+    }
     .Some(move y)
 }

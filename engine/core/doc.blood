@@ -28,6 +28,8 @@ pub struct Doc {
     priv gone: Set<u32>
     /// How many of them the structure tree no longer knows.
     priv trimmed: u64
+    /// The state to go back to when a change fails.
+    priv before: Option<Before>
     /// Tells documents apart when objects are copied between them. The caller picks it.
     pub id: u64
     /// Goes up with every change, so copies made earlier are not reused.
@@ -65,7 +67,7 @@ pub struct Decoded { pub bytes: Vec<u8>, pub codec: str }
 pub fn Doc.empty() -> Doc {
     Doc {
         data: [], objs: [], nums: [], gens: [], index: [0], trailer: Dict.new(), version: "1.7", warnings: [],
-        encrypted: false, handler: .None, key: [], access: .None, pages: [], moved: false, gone: Set.new(), trimmed: 0, id: 0,
+        encrypted: false, handler: .None, key: [], access: .None, pages: [], moved: false, gone: Set.new(), trimmed: 0, before: .None, id: 0,
         edits: 0, max_stream: MAX_STREAM, max_objects: MAX_OBJ_NUM, lock: .None, rnd: Entropy.none(), imports: [], closed: Set.new(), folded: Set.new(), nil: .Null, waiting: [],
         rebuilt: false, work: 0, budget: 0,
     }
@@ -164,6 +166,7 @@ pub fn Doc.add(mut d: Doc, move o: Obj) -> u32 fails { Error } {
 pub fn Doc.put(mut d: Doc, num: u32, move o: Obj) fails { Error } {
     d.edits += 1
     let .Some(i) = d.slot(num) else { fail .Argument("no object $num") }
+    d.note(i)
     d.objs[i] = move o
 }
 
@@ -171,6 +174,7 @@ pub fn Doc.put(mut d: Doc, num: u32, move o: Obj) fails { Error } {
 pub fn Doc.edit(mut d: Doc, num: u32, f: (mut Dict) -> ()) -> bool {
     d.edits += 1
     let .Some(i) = d.slot(num) else { return false }
+    d.note(i)
     match move std.mem.replace(mut d.objs[i], .Null) {
         .Dict(x) => { let y = move x; f(mut y); d.objs[i] = .Dict(move y); true }
         .Stream(s) => { let y = move s; f(mut y.dict); d.objs[i] = .Stream(move y); true }
@@ -180,6 +184,7 @@ pub fn Doc.edit(mut d: Doc, num: u32, f: (mut Dict) -> ()) -> bool {
 
 pub fn Doc.set_key(mut d: Doc, num: u32, key: str, move val: Obj) -> bool {
     let .Some(i) = d.slot(num) else { return false }
+    d.note(i)
     match move std.mem.replace(mut d.objs[i], .Null) {
         .Dict(x) => {
             let y = move x
@@ -192,6 +197,14 @@ pub fn Doc.set_key(mut d: Doc, num: u32, key: str, move val: Obj) -> bool {
         .Stream(s) => { let y = move s; d.edits += 1; y.dict.set(key, move val); d.objs[i] = .Stream(move y); true }
         other => { d.objs[i] = move other; false }
     }
+}
+
+/// Makes object `num` null, so that every reference to it means nothing.
+pub fn Doc.wipe(mut d: Doc, num: u32) {
+    let .Some(i) = d.slot(num) else { return }
+    d.note(i)
+    d.objs[i] = Obj.Null
+    d.edits += 1
 }
 
 pub fn Doc.drop_key(mut d: Doc, num: u32, key: str) -> bool {

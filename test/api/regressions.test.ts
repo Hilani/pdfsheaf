@@ -1,7 +1,7 @@
 /** Cases that once went wrong. */
 import { ArgumentError, LimitError, PDF, PdfError, UnsupportedError, safeName } from "pdfsheaf";
 import { describe, expect, it } from "vitest";
-import { form, hello, includes, marked, pages, pdf, stream, words } from "../samples.js";
+import { form, hello, hostile, includes, marked, opened, pages, pdf, stream, words } from "../samples.js";
 
 const again = async (doc: PDF): Promise<PDF> => PDF.open(doc.save());
 const plain = (doc: PDF): Uint8Array => doc.save({ compact: false });
@@ -28,7 +28,7 @@ describe("fields go with their pages", () => {
     const doc = await PDF.open(spread());
     doc.remove(1);
     expect(names(doc)).toEqual(["both@0", "person.name@0"]);
-    expect(includes(plain(doc), "SECRET-VALUE")).toBe(false);
+    expect(includes(await opened(doc), "SECRET-VALUE")).toBe(false);
     expect(names(await again(doc))).toEqual(["both@0", "person.name@0"]);
     doc.remove(0);
     expect(doc.fields()).toEqual([]);
@@ -38,7 +38,7 @@ describe("fields go with their pages", () => {
     const doc = await PDF.open(spread());
     const first = doc.extract(0);
     expect(names(first)).toEqual(["both@0", "person.name@0"]);
-    expect(includes(plain(first), "SECRET-VALUE")).toBe(false);
+    expect(includes(await opened(first), "SECRET-VALUE")).toBe(false);
     const out = await PDF.create();
     out.append(doc, { pages: 0 });
     out.append(doc, { pages: 1 });
@@ -71,9 +71,149 @@ describe("fields go with their pages", () => {
       "<</Type/StructElem/S/Sect/P 8 0 R/T(Kept)/K[<</Type/MCR/Pg 4 0 R/MCID 3>><</Type/StructElem/S/Span/Pg 6 0 R/K 5/ActualText(INNER-TWO)>>]>>",
     ]));
     doc.remove(1);
-    const bytes = plain(doc);
+    const bytes = await opened(doc);
     for (const gone of ["TEXT-TWO", "INNER-TWO", "(two)"]) expect(includes(bytes, gone), gone).toBe(false);
     for (const kept of ["TEXT-ONE", "(Kept)", "/MCID 3"]) expect(includes(bytes, kept), kept).toBe(true);
+  });
+});
+
+describe("nothing of a removed page comes back", () => {
+  const box = "/Type/XObject/Subtype/Form/BBox[0 0 9 9]";
+  /** Page one links to page two in every way that would drag it along. The pages share one list of drawings. */
+  const tied = (): Uint8Array => pdf([
+    "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[8 0 R 9 0 R 10 0 R]/XFA(XFA-SECRET)>>/StructTreeRoot 11 0 R>>", "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/MediaBox[0 0 99 99]/Resources 5 0 R>>",
+    "<</Type/Page/Parent 2 0 R/Contents 6 0 R/Annots[8 0 R 13 0 R 14 0 R]>>", "<</Type/Page/Parent 2 0 R/Contents 7 0 R/Annots[9 0 R]>>",
+    "<</Font<</F 15 0 R>>/XObject<</One 16 0 R/Two 17 0 R/Outer 18 0 R>>>>", stream("BT /F 9 Tf (ONE) Tj ET /Outer Do"), stream("BT /F 9 Tf (PAGE-SECRET) Tj ET /Two Do"),
+    "<</FT/Btn/Ff 65536/T(reset)/Subtype/Widget/Rect[0 0 9 9]/P 3 0 R/A<</S/ResetForm/Fields[9 0 R]>>>>",
+    "<</FT/Tx/T(two)/V(FIELD-SECRET)/Subtype/Widget/Rect[0 0 9 9]/P 4 0 R>>", "<</FT/Tx/T(lost)/V(LOST-SECRET)/Subtype/Widget/Rect[0 0 9 9]/P 4 0 R>>",
+    "<</Type/StructTreeRoot/K 12 0 R>>", "<</S/P/P 11 0 R/ActualText(TREE-SECRET)/K[<</Type/StructElem/S/Span/P 12 0 R/Pg 3 0 R/K 0>><</Type/StructElem/S/Span/P 12 0 R/Pg 4 0 R/K 0>>]>>",
+    "<</Type/Annot/Subtype/Link/Rect[0 0 9 9]/Dest[4 0 R/Fit]>>", "<</Type/Annot/Subtype/Link/Rect[0 0 9 9]/A<</S/GoTo/D[3 0 R/Fit]/SD[12 0 R/Fit]>>>>",
+    "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>", stream("0 0 1 1 re f % INNER-ONE", box), stream("BT /F 9 Tf (DRAWN-SECRET) Tj ET", box), stream("/One Do", box),
+  ]);
+  const secrets = ["PAGE-SECRET", "FIELD-SECRET", "LOST-SECRET", "DRAWN-SECRET", "TREE-SECRET", "XFA-SECRET"];
+  const found = (bytes: Uint8Array): string[] => secrets.filter((s) => includes(bytes, s));
+
+  it("in a file that is saved, extracted, split, merged or stamped", async () => {
+    const whole = await PDF.open(tied());
+    expect(found(plain(whole))).toEqual(secrets);
+    expect(found(plain(whole.extract(0)))).toEqual([]);
+    expect(found(await opened([...whole.split(1)][0] as PDF))).toEqual([]);
+    const doc = await PDF.open(tied());
+    doc.remove(1);
+    const target = await PDF.open(hello());
+    target.stamp(doc);
+    const parts = [doc, doc.extract(0), [...doc.split(1)][0] as PDF, await PDF.merge([doc, hello()]), target];
+    for (const [i, out] of parts.entries()) {
+      const bytes = await opened(out);
+      expect(found(bytes), `case ${i}`).toEqual([]);
+      expect(includes(bytes, "INNER-ONE"), `case ${i}`).toBe(true);
+    }
+  });
+
+  it("and what is still drawn stays, also by drawings inside drawings", async () => {
+    const doc = await PDF.open(tied());
+    doc.remove(0);
+    expect(found(await opened(doc))).toEqual(["PAGE-SECRET", "FIELD-SECRET", "LOST-SECRET", "DRAWN-SECRET"]);
+    expect(includes(await opened(doc), "INNER-ONE")).toBe(false);
+  });
+
+  it("when its list of annotations leads elsewhere", async () => {
+    const doc = await PDF.open(pdf(["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/MediaBox[0 0 9 9]>>", "<</Type/Page/Parent 2 0 R/Annots[1 0 R 2 0 R 4 0 R]>>", "<</Type/Page/Parent 2 0 R>>"]));
+    doc.remove(0);
+    expect((await again(doc)).pageCount).toBe(1);
+  });
+
+  it("and other pages can still be added after it", async () => {
+    const out = await PDF.create();
+    const source = await PDF.open(spread());
+    out.append(source, { pages: 0 });
+    out.remove(0);
+    out.append(source, { pages: 1 });
+    expect(names(out)).toEqual(["both@0", "person.salary@0"]);
+    out.append(source);
+    expect(names(out)).toEqual(["both@0", "person.salary@0", "both_2@1,2", "person_2.name@1", "person_2.salary@2"]);
+    expect(names(source.extract([0, 1, 1]))).toEqual(["both@0,1", "person.name@0", "person.salary@1", "both_2@2", "person_2.salary@2"]);
+  });
+});
+
+describe("a call that fails", () => {
+  it("leaves the document as it was", async () => {
+    const stop = (at: number) => (n: number): void => { if (n === at) throw new Error("stop"); };
+    const doc = await PDF.open(form());
+    doc.append(marked());
+    doc.append(form());
+    doc.label("before");
+    const state = (): string => new TextDecoder("latin1").decode(plain(doc));
+    const before = state();
+    const logo = await PDF.open(pages(["Logo"]));
+    for (const [i, call] of [
+      () => doc.stamp(logo, { onProgress: stop(3) }), () => doc.stamp(doc, { onProgress: stop(3), opacity: 0.5 }), () => doc.label("x", { onProgress: stop(4), opacity: 0.2 }),
+      () => doc.fill({ name: "Ada", agree: true, city: "ي" }, { flatten: true }), () => doc.attach("a", "b", { type: 5 as never }),
+      () => doc.append(hello(), { onProgress: 5 } as never),
+    ].entries()) {
+      try {
+        call();
+      } catch {
+        expect(state() === before, `call ${i}`).toBe(true);
+      }
+    }
+    doc.stamp(logo);
+    expect(doc.search("Logo")).toHaveLength(doc.pageCount);
+    expect((await again(doc)).search("Logo")).toHaveLength(doc.pageCount);
+  });
+
+  it("takes back whatever a progress function changed", async () => {
+    const doc = await PDF.open(form());
+    doc.append(marked());
+    doc.append(hostile());
+    const before = plain(doc);
+    const text = doc.text();
+    const changes: ((d: PDF) => unknown)[] = [
+      (d) => d.clean({ links: true, metadata: true }), (d) => d.fill({ name: "Ada" }), (d) => d.append(d, { pages: 0, title: "t" }), (d) => d.stamp(d, { sourcePage: 1 }),
+      (d) => d.addBlankPage({ width: 9, height: 9 }, 0), (d) => d.page(0).strip({ text: true, images: true }), (d) => d.page(0).highlight({ x0: 1, y0: 1, x1: 9, y1: 9 }),
+      (d) => d.rotate(90), (d) => d.remove(0), (d) => d.reorder([...d.pages.keys()].reverse()), (d) => d.flatten({ annotations: true }), (d) => d.setMetadata({ title: "T" }), (d) => d.addBookmark("B"),
+      (d) => d.removeBookmarks(), (d) => d.attach("n", "x"), (d) => d.save({ dedupe: true }), (d) => d.encrypt({ userPassword: "u" }),
+    ];
+    for (const [i, change] of [...changes, (d: PDF) => { for (const c of changes) c(d); }].entries()) {
+      expect(() => doc.label("x", { onProgress: () => { change(doc); throw new Error("stop"); } }), `change ${i}`).toThrow("stop");
+      expect(includes(plain(doc), "/Encrypt"), `change ${i}`).toBe(false);
+      expect(plain(doc).length === before.length && plain(doc).every((b, k) => b === before[k]), `change ${i}`).toBe(true);
+      expect(doc.text()).toBe(text);
+    }
+  });
+
+  it("inside a progress function makes the call around it fail", async () => {
+    const doc = await PDF.open(hello());
+    const before = plain(doc);
+    const inner = (): void => {
+      try {
+        doc.label("inner", { onProgress: () => { throw new Error("inner"); } });
+      } catch { /* the program goes on */ }
+    };
+    expect(() => doc.label("outer", { onProgress: inner })).toThrow("inner");
+    expect(plain(doc)).toEqual(before);
+    doc.label("outer", { onProgress: () => doc.page(0).rotation });
+    expect(doc.search("outer")).toHaveLength(3);
+  });
+
+  it("when there is no room for more objects", async () => {
+    const doc = await PDF.open(hello(), { limits: { objects: 18 } });
+    const before = plain(doc);
+    expect(() => doc.append(marked())).toThrow(expect.objectContaining({ limit: "content" }));
+    expect(doc.pageCount).toBe(3);
+    expect(plain(doc)).toEqual(before);
+    expect(() => { for (let i = 0; i < 30; i++) doc.addBlankPage({ width: 9, height: 9 }); }).toThrow(LimitError);
+    const count = doc.pageCount;
+    expect((await again(doc)).pageCount).toBe(count);
+    doc.remove(0);
+    expect((await again(doc)).pageCount).toBe(count - 1);
+  });
+
+  it("does not use up the document", async () => {
+    const doc = await PDF.open(hello());
+    for (let i = 0; i < 1100; i++) expect(() => doc.append(new Uint8Array(9))).toThrow(PdfError);
+    doc.append(hello());
+    expect(doc.pageCount).toBe(6);
   });
 });
 
@@ -164,6 +304,15 @@ describe("cleaning", () => {
     }
   });
 
+  it("takes a graphics state for what it is, and ends when a page is dressed up", async () => {
+    const doc = await PDF.open(pdf(["<</Type/Catalog/Pages 2 0 R/F(x)/RF<</F 4 0 R>>>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 99 99]>>",
+      "<</Type/Page/Parent 2 0 R/F(x)/RF<</F 4 0 R>>/EF<</F 4 0 R>>/Resources<</ExtGState<</AA<</SMask<</S/Luminosity/G 5 0 R>>>>>>>>>>", stream("DATA"), stream("", "/Type/XObject/Subtype/Form/BBox[0 0 9 9]")]));
+    expect(doc.clean()).toEqual([{ kind: "embedded-file", count: 2 }]);
+    expect(doc.pageCount).toBe(1);
+    expect(includes(plain(doc), "/Luminosity")).toBe(true);
+    expect(includes(await opened(doc), "DATA")).toBe(false);
+  });
+
   it("does not lose pages when something hides in the page tree", async () => {
     for (const trap of ["/JS(x)", "/S/Launch/F(cmd)", "/EF<</F 4 0 R>>/F(x)", "/AA<</O<</S/JavaScript/JS(x)>>>>"]) {
       const doc = await PDF.open(pdf(["<</Type/Catalog/Pages 2 0 R>>", `<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 99 99]${trap}>>`, "<</Type/Page/Parent 2 0 R>>", stream("")]));
@@ -183,17 +332,33 @@ describe("cleaning", () => {
       expect(doc.audit().filter((f) => f.severity !== "info").length, action).toBeGreaterThan(0);
       doc.clean();
       expect(doc.audit().filter((f) => f.severity !== "info"), action).toEqual([]);
-      expect(includes(plain(doc), "DATA"), action).toBe(false);
+      expect(includes(await opened(doc), "DATA"), action).toBe(false);
     }
   });
 });
 
 describe("stripping", () => {
   it("keeps hidden layers hidden", async () => {
-    const doc = await PDF.open(pages(["x"], "/OCProperties<</OCGs[6 0 R]/D<</OFF[6 0 R]>>>>", ["<</Type/OCG/Name(Hidden)>>", stream("/OC /L BDC 0 0 99 99 re f EMC /P <</ActualText(secret)>> BDC BT /F1 9 Tf (secret) Tj ET EMC")], "/Contents 7 0 R/Resources<</Properties<</L 6 0 R>>/Font<</F1 3 0 R>>>>").slice());
+    const doc = await PDF.open(pdf([
+      "<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[5 0 R]/D<</OFF[5 0 R]>>>>>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 99 99]>>",
+      "<</Type/Page/Parent 2 0 R/Contents 4 0 R/Resources<</Properties<</L 5 0 R/T 6 0 R>>/Font<</F1 7 0 R>>>>>>",
+      stream("/OC /L BDC 0 0 99 99 re f EMC /P <</ActualText(secret)>> BDC BT /F1 9 Tf (secret) Tj ET EMC /P /T BDC EMC"), "<</Type/OCG/Name(Hidden)>>", "<</ActualText(secret too)>>",
+      "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ]));
     doc.page(0).strip({ text: true });
-    const bytes = plain(await PDF.open(doc.save()));
+    const bytes = await opened(await PDF.open(doc.save()));
     expect(includes(bytes, "secret")).toBe(false);
+    expect(includes(bytes, "/OC /L BDC")).toBe(true);
+    expect(includes(bytes, "(Hidden)")).toBe(true);
+  });
+
+  it("reaches the copies of the text", async () => {
+    const doc = await PDF.open(pages(["x", "y"], "/StructTreeRoot 8 0 R", [
+      "<</Type/StructTreeRoot/K[9 0 R 10 0 R]>>", "<</Type/StructElem/S/P/P 8 0 R/Pg 4 0 R/K 0/ActualText(TREE-ONE)>>", "<</Type/StructElem/S/P/P 8 0 R/Pg 6 0 R/K 0/ActualText(TREE-TWO)>>",
+    ]));
+    doc.page(0).strip({ text: true });
+    expect(includes(await opened(doc), "TREE-ONE")).toBe(false);
+    expect(includes(plain(doc), "TREE-TWO")).toBe(true);
   });
 
   it("reaches patterns and masks", async () => {
@@ -205,8 +370,9 @@ describe("stripping", () => {
       stream("BT /F 9 Tf (PATTERNSECRET) Tj ET /I Do", "/Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 9 9]/XStep 9/YStep 9/Resources<</Font<</F 8 0 R>>/XObject<</I 7 0 R>>>>"),
       stream("BT /F 9 Tf (MASKSECRET) Tj ET", "/Type/XObject/Subtype/Form/BBox[0 0 9 9]/Resources<</Font<</F 8 0 R>>>>"), image, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
     ]));
+    expect(includes(await opened(doc), "PATTERNSECRET")).toBe(true);
     doc.page(0).strip({ text: true, images: true });
-    const bytes = plain(doc);
+    const bytes = await opened(doc);
     for (const gone of ["PATTERNSECRET", "MASKSECRET", "/Subtype /Image"]) expect(includes(bytes, gone), gone).toBe(false);
     expect(includes(bytes, "/PatternType 1")).toBe(true);
   });
@@ -214,12 +380,32 @@ describe("stripping", () => {
 
 describe("flattening", () => {
   const one = (field: string, catalog = "", extra: string[] = []): Uint8Array =>
-    pages(["x"], `/AcroForm<</Fields[6 0 R]/DA(/F1 12 Tf 0 g)/DR<</Font<</F1 3 0 R>>>>${catalog}>>`, [`<</FT/Tx/T(t)/Subtype/Widget/Rect[72 600 300 620]${field}>>`, stream("", "/Type/XObject/Subtype/Form/BBox[0 0 9 9]"), ...extra], "/Annots[6 0 R]");
+    pages(["x"], `/AcroForm<</Fields[6 0 R]/DA(/F1 12 Tf 0 g)/DR<</Font<</F1 3 0 R>>>>${catalog}>>`, // The first of two equal keys counts.
+    [`<<${field}/FT/Tx/T(t)/Subtype/Widget/Rect[72 600 300 620]>>`, stream("", "/Type/XObject/Subtype/Form/BBox[0 0 9 9]"), ...extra], "/Annots[6 0 R]");
 
   it("draws the value when the form asks viewers to do so", async () => {
     const doc = await PDF.open(one("/V(Ada Lovelace)/AP<</N 7 0 R>>", "/NeedAppearances true"));
     doc.flatten();
     expect(doc.text()).toBe("x\nAda Lovelace");
+  });
+
+  it("draws every value before it draws other annotations", async () => {
+    const doc = await PDF.open(one("/V(Ada Lovelace)"));
+    doc.flatten({ annotations: true });
+    expect(doc.text()).toBe("x\nAda Lovelace");
+  });
+
+  it("does not take an empty picture for the value", async () => {
+    const doc = await PDF.open(one("/V<FEFF0633064406270645>/AP<</N 7 0 R>>", "/NeedAppearances true"));
+    expect(() => doc.flatten()).toThrow(UnsupportedError);
+    expect(doc.fields()[0]?.value).toBe("سلام");
+  });
+
+  it("shows every option of a list box, and forgets the XML form", async () => {
+    const doc = await PDF.open(one("/FT/Ch/Opt[(red)(green)(blue)]/V(green)/Rect[72 500 300 620]", "/XFA(old value)"));
+    doc.fill({ t: "blue" }, { flatten: true });
+    expect(doc.text()).toBe("x\nred\ngreen\nblue");
+    expect(includes(await opened(doc), "old value")).toBe(false);
   });
 
   it("leaves out what is not for the screen, and keeps layers", async () => {
@@ -258,6 +444,8 @@ describe("arguments of the wrong kind", () => {
       () => doc.label("x", { size: bad("12") }), () => doc.label("x", { color: bad(5) }), () => doc.search(bad(5)), () => doc.search("x", { limit: bad("5") }), () => doc.text({ separator: bad(5) }),
       () => doc.setMetadata({ title: bad(5) }), () => doc.setMetadata({ custom: bad({ a: 5 }) }), () => doc.setMetadata({ created: new Date(8.64e15) }), () => doc.setMetadata(bad(5)),
       () => doc.fill(bad(5)), () => doc.page(0).box(bad("constructor")), () => safeName(bad(5)), () => doc.page(0).strip(bad(5)),
+      () => doc.fill(bad({ x: Symbol("x") })), () => doc.page(0).toView(bad(undefined)), () => doc.page(0).toView({ x0: 0, y0: 0, x1: 1, y1: 1 }, bad("2")),
+      () => doc.encrypt({ userPassword: "\u200b\u200d" }), () => doc.encrypt({ userPassword: "pass", ownerPassword: "pa\u00adss", permissions: { print: false } }),
     ].entries()) expect(call, `call ${i}`).toThrow(ArgumentError);
     await expect(PDF.open(hello(), { password: bad(5) })).rejects.toThrow(ArgumentError);
     await expect(PDF.open(hello(), { limits: bad(5) })).rejects.toThrow(ArgumentError);
@@ -266,7 +454,7 @@ describe("arguments of the wrong kind", () => {
     expect((await PDF.open(hello(), { limits: bad(null) })).pageCount).toBe(3);
     expect(doc.clean(bad(null))).toEqual([]);
     expect(doc.text()).toBe("public");
-    expect(includes(plain(doc), "TOP-SECRET-PAGE")).toBe(false);
+    expect(includes(await opened(doc), "TOP-SECRET-PAGE")).toBe(false);
   });
 });
 
@@ -341,6 +529,14 @@ describe("other things", () => {
     const doc = await PDF.open(pages(["x"], `/AcroForm<</Fields[${fields.map((_, i) => `${6 + i} 0 R`).join(" ")}]>>`, fields), { limits: { work: 2000 } });
     doc.fill(Object.fromEntries(fields.map((_, i) => [`f${i}`, `v${i}`])));
     expect(doc.fields().every((f, i) => f.value === `v${i}`)).toBe(true);
+  });
+
+  it("a long name full of dots costs nothing", async () => {
+    const fields = Array.from({ length: 5000 }, (_, i) => `<</FT/Tx/T(f${i})/Parent 6 0 R>>`);
+    const doc = await PDF.open(pages(["x"], "/AcroForm<</Fields[6 0 R]>>", [`<</T(${"a.".repeat(400)})/Kids[${fields.map((_, i) => `${7 + i} 0 R`).join(" ")}]>>`, ...fields]));
+    const start = Date.now();
+    expect(() => doc.fill({ nope: "x" })).toThrow(/there is no form field "nope"/);
+    expect(Date.now() - start).toBeLessThan(3000);
   });
 
   it("every error is a PdfError", async () => {

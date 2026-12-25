@@ -288,8 +288,10 @@ pub fn Doc.dedupe(mut d: Doc) -> u64 fails { Error } {
         if found == 0 { break }
         gone += found
         for i in 0..d.objs.len() {
-            let o = std.mem.replace(mut d.objs[i], .Null)
             let moved = to[d.nums[i].to_u64()] != 0
+            if !moved && !leads(d.objs[i], to) { continue }
+            d.note(i)
+            let o = std.mem.replace(mut d.objs[i], .Null)
             d.objs[i] = if moved { Obj.Null } else { redirect(to, move o) }
         }
         d.trailer = match move redirect(to, .Dict(d.trailer.clone())) { .Dict(t) => t, _ => Dict.new() }
@@ -323,6 +325,17 @@ pub fn Doc.drop_dangling(mut d: Doc) {
         if to.is_empty() { to = Vec.filled(end, 0u32) }
         let o = std.mem.replace(mut d.objs[i], .Null)
         d.objs[i] = redirect(to, move o)
+    }
+}
+
+/// Whether [`redirect`] would change anything.
+priv fn leads(o: Obj, to: Vec<u32>) -> bool {
+    match o {
+        .Ref { num, .. } => num.to_u64() >= to.len() || to[num.to_u64()] != 0
+        .Array(xs) => { for x in xs { if leads(x, to) { return true } }; false }
+        .Dict(x) => { for e in x.items { if leads(e.val, to) { return true } }; false }
+        .Stream(s) => { for e in s.dict.items { if leads(e.val, to) { return true } }; false }
+        _ => false
     }
 }
 

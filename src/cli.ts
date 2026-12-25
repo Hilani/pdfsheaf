@@ -143,8 +143,8 @@ async function ask(what: string): Promise<string> {
 
 const secret = async (value: string | undefined, what: string): Promise<string | undefined> => (value === "-" ? ask(what) : value);
 
-function writeTo(path: string, how: string, data: Uint8Array): void {
-  const file = openSync(path, how);
+function writeTo(path: string, how: string, data: Uint8Array, mode = 0o666): void {
+  const file = openSync(path, how, mode);
   try {
     write(file, data);
   } finally {
@@ -161,7 +161,8 @@ function save(path: string, data: Uint8Array): void {
   const target = old ? realpathSync(path) : path;
   const temporary = join(dirname(target), `.${basename(target).slice(0, 100)}.${randomBytes(6).toString("hex")}`);
   try {
-    writeTo(temporary, "wx", data);
+    // Nobody else can read the copy of a private file, not even for a moment.
+    writeTo(temporary, "wx", data, old ? 0o600 : 0o666);
     if (old) chmodSync(temporary, old.mode & 0o7777);
     renameSync(temporary, target);
   } catch (error) {

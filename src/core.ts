@@ -181,6 +181,8 @@ export class Core {
   lock: EncryptOptions | undefined;
   /** Copies of other documents in this engine, for `stamp` and `append`. */
   readonly #guests = new Map<Core, Guest>();
+  #changing = false;
+  #spoiled: { cause: unknown } | undefined;
   #pages: number[] | undefined;
   #places: Map<number, number> | undefined;
   #labels: { version: number; list: string[] } | undefined;
@@ -223,6 +225,47 @@ export class Core {
   change(name: string, ...args: Arg[]): string {
     this.version++;
     return this.text(name, ...args);
+  }
+
+  /**
+   * Runs a change of the document, and takes everything back when it fails half way. A change inside another one is part of it.
+   * `undone` is called after that.
+   */
+  atomic<T>(change: () => T, undone: () => void): T {
+    if (this.#changing) {
+      // A change from within a progress function. There is one way back for both, so if this one fails, all of it does.
+      try {
+        return change();
+      } catch (e) {
+        this.#spoiled ??= { cause: e };
+        throw e;
+      }
+    }
+    return this.engine.spend(() => {
+      this.engine.callText("begin_change", this.handle);
+      this.#changing = true;
+      const { lock } = this;
+      let keep = 0;
+      try {
+        const result = change();
+        if (this.#spoiled) throw this.#spoiled.cause;
+        keep = 1;
+        return result;
+      } finally {
+        this.#changing = false;
+        this.#spoiled = undefined;
+        // After a trap or a close there is no document to take back.
+        if (this.engine.usable) {
+          this.engine.callText("end_change", this.handle, keep);
+          if (!keep) {
+            this.lock = lock;
+            this.version++;
+            this.pagesChanged();
+            undone();
+          }
+        }
+      }
+    });
   }
 
   /** Object numbers of the pages, in order. */

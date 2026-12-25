@@ -1,6 +1,6 @@
 import { ArgumentError, PDF, PasswordError, type Rect } from "pdfsheaf";
 import { describe, expect, it } from "vitest";
-import { form, hello, hostile, images, includes, marked, pages, words } from "../samples.js";
+import { form, hello, hostile, images, includes, marked, opened, pages, words } from "../samples.js";
 
 /** Saves both ways and opens the result again, so a test sees what others would. */
 async function saved(doc: PDF): Promise<PDF> {
@@ -57,10 +57,10 @@ describe("removed pages", () => {
     const doc = await PDF.open(marked());
     expect(includes(doc.save({ compact: false }), "(One)")).toBe(true);
     doc.remove(0);
-    const bytes = doc.save({ compact: false });
+    const bytes = await opened(doc);
     expect(includes(bytes, "(One)")).toBe(false);
     expect(includes(bytes, "(Two)")).toBe(true);
-    const back = await PDF.open(bytes);
+    const back = await saved(doc);
     expect(back.bookmarks().map((b) => [b.title, b.page])).toEqual([["First", null], ["Web", null]]);
   });
 });
@@ -153,7 +153,7 @@ describe("append and merge", () => {
     expect([...doc.split()]).toHaveLength(5);
     expect(() => [...doc.split(0)]).toThrow(ArgumentError);
     // A page that was left out must not hide in the file.
-    expect(includes(part.save({ compact: false }), "(2)")).toBe(false);
+    expect(includes(await opened(part), "(2)")).toBe(false);
   });
 });
 
@@ -252,14 +252,15 @@ describe("stamp and label", () => {
     expect(() => doc.page(0).highlight([])).toThrow(ArgumentError);
     expect(() => doc.page(0).highlight({ x0: Number.NaN, y0: 0, x1: 1, y1: 1 })).toThrow(ArgumentError);
     doc.flatten({ annotations: true });
-    expect(includes(doc.save({ compact: false }), "/Subtype /Highlight")).toBe(false);
+    expect(includes(await opened(doc), "/Subtype /Highlight")).toBe(false);
   });
 
   it("strips text or images", async () => {
     const doc = await PDF.open(hello());
+    expect(includes(await opened(doc), "Hello")).toBe(true);
     doc.page(0).strip({ text: true });
     expect((await saved(doc)).page(0).text()).toBe("");
-    expect(includes(doc.save({ compact: false }), "Hello")).toBe(false);
+    expect(includes(await opened(doc), "Hello")).toBe(false);
     const pics = await PDF.open(images());
     pics.page(0).strip({ images: true });
     expect((await saved(pics)).page(0).images()).toEqual([]);
@@ -380,7 +381,7 @@ describe("document", () => {
     expect(removed.map((r) => r.kind)).toEqual(expect.arrayContaining(["javascript", "launch", "embedded-file", "open-action", "trigger", "unsafe-link"]));
     const out = await saved(doc);
     expect(out.audit().map((f) => f.kind)).toEqual(["link"]);
-    const bytes = doc.save({ compact: false });
+    const bytes = await opened(doc);
     for (const text of ["JavaScript", "cmd.exe", "MZ-not", "app.alert"]) expect(includes(bytes, text)).toBe(false);
     doc.clean({ links: true, metadata: true });
     expect((await saved(doc)).audit()).toEqual([]);

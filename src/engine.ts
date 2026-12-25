@@ -248,8 +248,14 @@ export class Engine {
     return handle;
   }
 
+  /** Turns what was fed into a document. When that fails, the handle is of no use to anyone. */
   #start(name: string, handle: bigint, ...args: Arg[]): void {
-    this.call(name, handle, ...args, BigInt(Math.round(this.#limits.stream)), BigInt(Math.round(this.#limits.objects)));
+    try {
+      this.call(name, handle, ...args, BigInt(Math.round(this.#limits.stream)), BigInt(Math.round(this.#limits.objects)));
+    } catch (error) {
+      if (this.usable) this.drop(handle);
+      throw error;
+    }
   }
 
   #waiting(handle: bigint): number {

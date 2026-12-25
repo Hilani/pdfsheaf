@@ -35,6 +35,11 @@ priv fn action_kind(s: str) -> Option<(str, str, u32)> {
     }
 }
 
+/// Actions that are not reported by themselves. As a trigger, they still do something on their own.
+priv fn is_quiet_action(s: str) -> bool {
+    match s { "GoTo" | "Thread" | "Hide" | "Named" | "ResetForm" | "SetOCGState" | "Trans" | "GoToDp" | "NOP" => true, _ => false }
+}
+
 /// Whether a link is an ordinary one. Others can start programs, run scripts or make a computer log
 /// in to a stranger's file server, so only what is known to be harmless passes.
 priv fn is_plain_link(link: str) -> bool {
@@ -102,7 +107,8 @@ priv fn Doc.is_trigger(d: Doc, o: Obj, bad: Vec<bool>) -> bool {
     let .Dict(x) = d.resolve(o) else { return false }
     for e in x.items {
         if e.val is .Ref { num, .. } && num.to_u64() < bad.len() && bad[num.to_u64()] { return true }
-        if as_dict(d.resolve(e.val)) is .Some(a) && d.get(a, "S") is .Name(_) { return true }
+        // Graphics states and groups have an `/S` too.
+        if as_dict(d.resolve(e.val)) is .Some(a) && d.get(a, "S") is .Name(n) && (action_kind(n).is_some() || is_quiet_action(n)) { return true }
     }
     false
 }
@@ -123,7 +129,9 @@ priv fn Doc.risky_entry(d: Doc, key: str, o: Obj, bad: Vec<bool>) -> Option<(str
 
 /// Structure elements have an `/S` too. One with the parts of an action is taken for an action.
 priv fn Doc.is_structure(d: Doc, x: Dict) -> bool {
-    if d.get_name(x, "Type") != "StructElem" { return false }
+    // The type can be left out, but not the element above.
+    let kind = d.get_name(x, "Type")
+    if kind != "StructElem" && !(kind == "" && x.has("P") && x.has("K")) { return false }
     for key in ["F", "Win", "Mac", "Unix", "URI", "JS", "Sound", "Annotation", "AN", "OP", "TA", "CMD"] { if x.has(key) { return false } }
     // A title and a revision number, but not the target of an action.
     !(d.get(x, "T") is .Dict(_) || d.get(x, "R") is .Dict(_))
@@ -276,7 +284,7 @@ pub fn Doc.sanitize(mut d: Doc, what: u32) -> Vec<Removed> fails { Error } {
     for n in keep {
         while as_dict(d.at(n)) is .Some(x) && d.risk(x) is .Some(r) && (r.2 & what) != 0 {
             tally(mut counts, r.1, 1)
-            for key in ["JS", "S", "Subtype", "EF"] { let _ = d.drop_key(n, key) }
+            for key in ["JS", "S", "Subtype", "EF", "RF"] { let _ = d.drop_key(n, key) }
             let _ = d.set_key(n, "Type", .Name(if n == root { "Catalog" } else { "Page" }))
         }
     }
@@ -320,10 +328,18 @@ pub fn Doc.sanitize(mut d: Doc, what: u32) -> Vec<Removed> fails { Error } {
         }
     }
     for i in 0..d.objs.len() {
-        if bad[d.nums[i].to_u64()] { d.objs[i] = Obj.Null; continue }
-        let o = std.mem.replace(mut d.objs[i], .Null)
-        let next = d.scrub(move o, bad, what, mut counts)
-        d.objs[i] = move next
+        if bad[d.nums[i].to_u64()] {
+            d.note(i)
+            d.objs[i] = Obj.Null
+            continue
+        }
+        let already = total(counts)
+        let next = d.scrub(d.objs[i].clone(), bad, what, mut counts)
+        // Whatever goes is counted.
+        if total(counts) != already {
+            d.note(i)
+            d.objs[i] = move next
+        }
     }
     if (what & CLEAN_METADATA) != 0 {
         if d.trailer.remove("Info") { tally(mut counts, "metadata", 1) }
@@ -336,6 +352,12 @@ pub fn Doc.sanitize(mut d: Doc, what: u32) -> Vec<Removed> fails { Error } {
 priv fn tally(mut counts: Vec<Removed>, kind: str, n: u64) {
     for i in 0..counts.len() { if counts[i].kind == kind { counts[i].count += n; return } }
     counts.push(Removed { kind: kind.clone(), count: n })
+}
+
+priv fn total(counts: Vec<Removed>) -> u64 {
+    let n: u64 = 0
+    for c in counts { n += c.count }
+    n
 }
 
 priv fn Doc.is_bad(d: Doc, o: Obj, bad: Vec<bool>, what: u32, mut counts: Vec<Removed>) -> bool {

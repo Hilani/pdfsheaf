@@ -45,4 +45,5 @@ Commit the new `wasm/pdfsheaf.wasm` together with the source. CI builds it again
 
 1. Set the version in `package.json` and write the changes into `CHANGELOG.md`.
 2. Push a tag such as `v0.1.0`. GitHub Actions runs every test, builds the WebAssembly file from source, compares it, and publishes to npm with provenance.
-   There is no npm key in the repository: npm trusts the workflow [release.yml](.github/workflows/release.yml).
+   There is no npm key in the repository: npm trusts the workflow [release.yml](.github/workflows/release.yml). The job that publishes gets a finished
+   package and runs no tools, so a bad development dependency cannot publish anything.

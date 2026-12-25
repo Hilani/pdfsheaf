@@ -1,0 +1,57 @@
+/// Going back to the state before a change that failed half way.
+namespace bpypdf
+
+/// What a document was like when a change began. `old` holds the objects that were changed since.
+priv struct Before {
+    count: u64
+    index: u64
+    old: Map<u64, Obj>
+    trailer: Dict
+    pages: Vec<u32>
+    moved: bool
+    gone: Set<u32>
+    trimmed: u64
+    folded: Set<u32>
+}
+
+/// Starts to remember. Until [`Doc.end_change`], every object is kept as it was before it is changed.
+pub fn Doc.begin_change(mut d: Doc) {
+    d.before = .Some(Before {
+        count: d.objs.len(), index: d.index.len(), old: Map.new(), trailer: d.trailer.clone(), pages: d.pages.clone(), moved: d.moved, gone: d.gone.clone(),
+        trimmed: d.trimmed, folded: d.folded.clone(),
+    })
+}
+
+/// Must come before every change of the object at position `i`.
+pub fn Doc.note(mut d: Doc, i: u64) {
+    let .Some(b) = d.before else { return }
+    if i >= b.count || b.old.contains(i) { return }
+    let o = d.objs[i].clone()
+    if move std.mem.take(mut d.before) is .Some(x) {
+        let y = move x
+        y.old.insert(i, move o)
+        d.before = .Some(move y)
+    }
+}
+
+/// Ends what [`Doc.begin_change`] began. Without `keep`, the document goes back to how it was.
+pub fn Doc.end_change(mut d: Doc, keep: bool) {
+    let .Some(x) = move std.mem.take(mut d.before) else { return }
+    if keep { return }
+    let Before { count, index, old, trailer, pages, moved, gone, trimmed, folded } = move x
+    d.objs.truncate(count)
+    d.nums.truncate(count)
+    d.gens.truncate(count)
+    d.index.truncate(index)
+    old.for_each({ i, o => d.objs[i] = o.clone() })
+    d.trailer = move trailer
+    d.pages = move pages
+    d.moved = moved
+    d.gone = move gone
+    d.trimmed = trimmed
+    d.folded = move folded
+    // These speak of objects that may be gone, and whose numbers new objects can get.
+    d.imports.clear()
+    d.closed.clear()
+    d.edits += 1
+}

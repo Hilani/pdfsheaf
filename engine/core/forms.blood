@@ -6,6 +6,8 @@ priv const PASSWORD: i64 = 0x2000
 priv const RADIO: i64 = 0x8000
 /// A combo box that also takes free text.
 priv const EDITABLE: i64 = 1 << 18
+/// A field that drops its list down, and does not show it all the time.
+priv const COMBO: i64 = 1 << 17
 priv const PUSH_BUTTON: i64 = 0x1_0000
 priv const COMB: i64 = 0x100_0000
 
@@ -148,27 +150,18 @@ pub fn Doc.fill(mut d: Doc, name: str, values: Vec<str>, draw: bool) fails { Err
 }
 
 /// Sets many fields. With `strict`, a text that cannot be drawn is an error. All names are checked
-/// before the first field changes.
+/// before the first field changes. The XML copy of the form would now say something else, so it goes.
 pub fn Doc.fill_all(mut d: Doc, list: Vec<(str, Vec<str>)>, draw: bool, strict: bool) fails { Error } {
     let all = d.fields()
     let by_name: Map<str, Vec<u64>> = Map.new()
-    for i in 0..all.len() {
-        // `a.b.c` can be called by that name, by `b.c` or by `c`.
-        let name: view str = all[i].name
-        let raw: [u8] = name
-        for at in 0..raw.len() {
-            if at > 0 && raw[at - 1] != '.' { continue }
-            let key = "${if at == 0 { "=" } else { "." }}${std.text.from_utf8_lossy(raw[at..])}"
-            let _ = by_name.update_or_insert(move key, { => [i] }, { mut list => list.push(i) })
-        }
-    }
+    for i in 0..all.len() { let _ = by_name.update_or_insert(all[i].name.clone(), { => [i] }, { mut list => list.push(i) }) }
     let todo: Vec<(u64, u64)> = []
     for k in 0..list.len() {
         let name: view str = list[k].0
         let none: Vec<u64> = []
-        let hits = by_name.lookup("=$name") ?? none.clone()
+        let hits = by_name.lookup(name) ?? none
         if hits.is_empty() {
-            hits = by_name.lookup(".$name") ?? none
+            for i in 0..all.len() { if all[i].name.ends_with(".$name") { hits.push(i) } }
             if hits.len() > 1 { fail .Argument("several form fields end in '$name'; use the full name") }
         }
         if hits.is_empty() { fail .Argument("no form field named '$name'") }
@@ -180,6 +173,7 @@ pub fn Doc.fill_all(mut d: Doc, list: Vec<(str, Vec<str>)>, draw: bool, strict: 
         }
     }
     for t in todo { d.fill_field(all[t.0], list[t.1].1, draw)? }
+    if !todo.is_empty() { d.edit_form() { mut f => let _ = f.remove("XFA") } }
 }
 
 /// What a text or choice field shows for its values.
@@ -200,7 +194,9 @@ priv fn Doc.can_draw(mut d: Doc, f: Field, text: str) -> bool fails { Error } {
     let da: Vec<u8> = []
     if d.inherited(if f.widgets.is_empty() { f.num } else { f.widgets[0] }, "DA") is .Some(v) && v is .Str(s) { da = s.clone() }
     else if d.form() is .Some(form) && d.get(form, "DA") is .Str(s) { da = s.clone() }
-    d.pick_pen(read_look(da).font, text)?.can_write(text)
+    let all: str = text.clone()
+    if f.kind == "Ch" && (f.flags & COMBO) == 0 { for o in f.options { all.push(o.label) } }
+    d.pick_pen(read_look(da).font, all)?.can_write(all)
 }
 
 priv fn Doc.fill_field(mut d: Doc, f: Field, values: Vec<str>, draw: bool) fails { Error } {
@@ -384,9 +380,22 @@ priv fn Doc.draw_value(mut d: Doc, f: Field, widget: u32, value: str) fails { Er
     if d.inherited(widget, "DA") is .Some(v) && v is .Str(s) { da = s.clone() }
     else if d.form() is .Some(form) && d.get(form, "DA") is .Str(s) { da = s.clone() }
     let look = read_look(da)
-    let multi = f.kind == "Tx" && (f.flags & MULTILINE) != 0 || f.kind == "Ch" && value.contains("\n")
+    // A list box shows all its options, with the chosen ones marked.
+    let is_list = f.kind == "Ch" && (f.flags & COMBO) == 0 && !f.options.is_empty()
+    let multi = is_list || f.kind == "Tx" && (f.flags & MULTILINE) != 0 || f.kind == "Ch" && value.contains("\n")
     let shown = if (f.flags & PASSWORD) != 0 && f.kind == "Tx" { "*".repeat(value.char_count()) } else { value.clone() }
     if !multi { shown = shown.replace("\r", " ").replace("\n", " ") }
+    let chosen: Set<str> = Set.new()
+    if is_list {
+        for line in value.split("\n") { let _ = chosen.insert(line.clone()) }
+        let from = if d.inherited(widget, "TI") is .Some(v) { std.num.clamp(as_int(v) ?? 0, 0, f.options.len().to_i64()).to_u64() } else { 0 }
+        shown = ""
+        for i in from..f.options.len() {
+            if i > from { shown.push("\n") }
+            shown.push(f.options[i].label)
+            if i > from + 1000 { break }
+        }
+    }
     let pen = d.pick_pen(look.font, shown)?
     if !pen.can_write(shown) {
         // Characters no simple font has: let the viewer draw the field itself.
@@ -418,15 +427,23 @@ priv fn Doc.draw_value(mut d: Doc, f: Field, widget: u32, value: str) fails { Er
     }
     out.push_str("/Tx BMC q ")
     push_rect(mut out, edge, edge, w - edge * 2.0, h - edge * 2.0)
-    out.push_str("W n BT ")
+    out.push_str("W n ")
+    let lines: Vec<str> = if is_list { shown.split("\n") } else if multi { pen.wrap(shown, size, room) } else { [shown.clone()] }
+    if is_list {
+        let top = h - pad
+        for line in lines {
+            if chosen.contains(line) { out.push_str("0.6 0.75 0.85 rg "); push_rect(mut out, edge, top - size * 1.15, w - edge * 2.0, size * 1.15); out.push_str("f ") }
+            top -= size * 1.15
+            if top < 0.0 { break }
+        }
+    }
+    out.push_str("BT ")
     out.push_str(if look.rest == "" { "0 g " } else { look.rest })
     out.push_str("/${pen.name} ")
     write_real(mut out, size)
     out.push_str(" Tf ")
     let quad = if d.inherited(widget, "Q") is .Some(q) { as_int(q) ?? 0 } else { 0 }
     let cells = if d.inherited(widget, "MaxLen") is .Some(m) { as_int(m) ?? 0 } else { 0 }
-    let lines: Vec<str> = if multi { pen.wrap(shown, size, room) } else { [] }
-    if !multi { lines.push(shown) }
     // Centre a single line on the capitals; start several at the top.
     let y = if multi { h - pad - size * 0.9 } else { (h - size * 0.7) / 2.0 }
     let at_x = 0.0
@@ -445,6 +462,7 @@ priv fn Doc.draw_value(mut d: Doc, f: Field, widget: u32, value: str) fails { Er
             push_show(mut out, x0, y, mut at_x, mut at_y, b)
         }
         y -= size * 1.15
+        if is_list && y < 0.0 - size { break }
     }
     out.push_str("ET Q EMC")
 
@@ -596,6 +614,24 @@ pub fn Doc.flatten(mut d: Doc, num: u32, all: bool) -> u64 fails { Error } {
     gone
 }
 
+/// Whether the appearance of a widget has any text.
+priv fn Doc.shows_text(d: Doc, widget: u32) -> bool {
+    let x = as_dict(d.at(widget)) ?? return false
+    let form = d.appearance(x) ?? return false
+    let .Stream(s) = d.at(form) else { return false }
+    let code = try { d.decode(s, d.max_stream)?.bytes } catch { _ => return false }
+    let p: u64 = 0
+    while true {
+        let tok = try { next_token(code, mut p, 0, false)? } catch { _ => return false }
+        match move tok {
+            .End => return false
+            .Word { start, end } => { let op = code[start..end]; if std.bytes.eq(op, b"Tj") || std.bytes.eq(op, b"TJ") || std.bytes.eq(op, b"'") || std.bytes.eq(op, b"\"") || std.bytes.eq(op, b"Do") { return true } }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// The object number of the normal appearance stream, picked by `/AS` when there are several.
 priv fn Doc.appearance(d: Doc, x: Dict) -> Option<u32> {
     let ap = d.get_dict(x, "AP") ?? return .None
@@ -624,7 +660,8 @@ pub fn Doc.flatten_form(mut d: Doc) -> u64 fails { Error } {
             let able = known ?? d.can_draw(f, shown)?
             known = .Some(able)
             if able { d.draw_value(f, w, shown)? }
-            else if !has { fail .Unsupported("the fonts of this form cannot draw the text in '${f.name}', so it cannot become part of the page") }
+            // An old appearance may do. An empty one does not show the value.
+            else if !d.shows_text(w) { fail .Unsupported("the fonts of this form cannot draw the text in '${f.name}', so it cannot become part of the page") }
         }
     }
     let n: u64 = 0

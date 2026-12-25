@@ -7,6 +7,7 @@ priv struct Import {
     edits: u64
     /// Object number there to object number here. Zero means it was not copied yet.
     map: Vec<u32>
+    /// Pages, removed ones too, and form fields. A mere reference to them does not copy them.
     is_page: Vec<bool>
     /// Named destinations there. Links are pointed straight at their page, so names cannot clash.
     names: Map<Vec<u8>, Obj>
@@ -29,11 +30,15 @@ priv fn Doc.start_import(mut d: Doc, src: Doc) -> Import fails { Error } {
         // The source may have gained objects without any old one changing.
         while im.map.len() < src.index.len() { im.map.push(0); im.is_page.push(false) }
         for p in src.pages { im.is_page[p.to_u64()] = true }
+        for p in src.gone.items() { im.is_page[p.to_u64()] = true }
         return im
     }
     d.imports.retain { m => m.id != src.id }
     let is_page: Vec<bool> = Vec.filled(src.index.len(), false)
     for p in src.pages { is_page[p.to_u64()] = true }
+    for p in src.gone.items() { is_page[p.to_u64()] = true }
+    // Fields only come with a place on a copied page: see `adopt_fields`.
+    if src.form() is .Some(form) && src.get(form, "Fields") is .Array(xs) { for o in xs { if o is .Ref { num, .. } { src.hold_fields(num, mut is_page, 0) } } }
     Import {
         id: src.id, edits: src.edits, map: Vec.filled(src.index.len(), 0u32), is_page, names: src.dest_names(),
         forms: Map.new(), queue: [], live: Set.new(), done: Map.new(), round: 1,
@@ -48,11 +53,20 @@ priv fn Doc.end_import(mut d: Doc, src: Doc, move im: Import) fails { Error } {
     d.imports.push(move m)
 }
 
+/// Marks a form field and everything below it.
+priv fn Doc.hold_fields(d: Doc, num: u32, mut held: Vec<bool>, depth: u64) {
+    let n = num.to_u64()
+    if depth > MAX_DEPTH || n >= held.len() || held[n] { return }
+    let .Some(x) = as_dict(d.at(num)) else { return }
+    held[n] = true
+    if d.get(x, "Kids") is .Array(xs) { for k in xs { if k is .Ref { num, .. } { d.hold_fields(num, mut held, depth + 1) } } }
+}
+
 priv fn Doc.carry_queue(mut d: Doc, src: Doc, mut m: Import) fails { Error } {
     while m.queue.try_pop() is .Some(num) {
         let o = src.at(num)
         // The other document's catalog and page tree must not come along.
-        if o is .Dict(x) && (is_named(x, "Type", "Pages") || is_named(x, "Type", "Catalog")) { continue }
+        if o is .Dict(x) && (is_named(x, "Type", "Pages") || is_named(x, "Type", "Catalog") || is_named(x, "Type", "StructTreeRoot") || is_named(x, "Type", "StructElem")) { continue }
         let new = m.map[num.to_u64()]
         if is_field_node(o) && o is .Dict(x) {
             // The kids of a field can be on pages that stay behind. `adopt_fields` adds those that come.
@@ -110,6 +124,8 @@ priv fn Doc.carry_dict(mut d: Doc, src: Doc, mut im: Import, x: Dict) -> Dict fa
     let goto = is_named(x, "S", "GoTo")
     let link = is_named(x, "Subtype", "Link")
     for e in x.items {
+        // These lead into the structure tree, which does not come along.
+        if e.key == "StructParent" || e.key == "StructParents" || goto && e.key == "SD" { continue }
         if goto && e.key == "D" || link && e.key == "Dest" {
             let v = src.resolve(e.val)
             if v is .Str(_) | .Name(_) {
@@ -142,20 +158,19 @@ pub fn Doc.import_pages(mut d: Doc, src: Doc, list: [u64], at: u64) -> Vec<u32> 
     }
     let marks = d.label_marks()
     let theirs = src.label_marks()
-    // Whole documents bring the fields that have no place on a page, too.
-    let whole = list.len() >= src.pages.len() && { let all: Set<u64> = Set.new(); for i in list { let _ = all.insert(i) }; all.len() == src.pages.len() }
+    let whole = src.covers(list)
     let from: u64 = 0
+    // Pages that were copied before get fields of their own, together with the others of this call.
+    if list.any({ i => im.done.lookup(src.pages[i]) == Option<u64>.Some(im.round) }) { im.next_round() }
     for k in 0..list.len() {
         let p = src.pages[list[k]]
         if im.done.lookup(p) is .Some(when) {
             // A page that is added again gets its own annotations, so its links belong to the second copy.
             if when == im.round {
                 d.carry_queue(src, mut im)?
-                d.adopt_fields(src, mut im, list[from..k], whole)?
+                d.adopt_fields(src, mut im, list[from..k])?
                 from = k
-                for n in im.live.items() { im.map[n.to_u64()] = 0 }
-                im.live = Set.new()
-                im.round += 1
+                im.next_round()
             }
             src.forget_annots(p, mut im)
         }
@@ -164,13 +179,18 @@ pub fn Doc.import_pages(mut d: Doc, src: Doc, list: [u64], at: u64) -> Vec<u32> 
         for e in src.page_dict(p)?.items {
             // These point into structures of the old document that are not copied.
             if e.key == "Parent" || e.key == "StructParents" || e.key == "B" { continue }
+            // Lists of pictures are often shared. A few pages do not need the pictures of all the others.
+            if e.key == "Resources" && !whole && move src.lean_resources(p, .None) is .Some(res) {
+                y.set(e.key, .Dict(d.carry_dict(src, mut im, res)?))
+                continue
+            }
             y.set(e.key, d.carry(src, mut im, e.val)?)
         }
         y.set("Type", .Name("Page"))
         d.put(made[k], .Dict(move y))?
     }
     d.carry_queue(src, mut im)?
-    d.adopt_fields(src, mut im, list[from..], whole)?
+    d.adopt_fields(src, mut im, list[from..])?
     d.end_import(src, move im)?
     let to = std.num.min(at, d.pages.len())
     d.insert_pages(at, made)
@@ -187,6 +207,21 @@ pub fn Doc.import_pages(mut d: Doc, src: Doc, list: [u64], at: u64) -> Vec<u32> 
 }
 
 priv fn plain_label(i: u64) -> LabelMark { LabelMark { prefix: "", style: "D", number: i + 1 } }
+
+/// Whether a list of page numbers has every page.
+priv fn Doc.covers(d: Doc, list: [u64]) -> bool {
+    if list.len() < d.pages.len() { return false }
+    let all: Set<u64> = Set.new()
+    for i in list { let _ = all.insert(i) }
+    all.len() == d.pages.len()
+}
+
+/// From here on, form fields are copied anew.
+priv fn Import.next_round(mut im: Import) {
+    for n in im.live.items() { im.map[n.to_u64()] = 0 }
+    im.live = Set.new()
+    im.round += 1
+}
 
 /// Forgets which annotations of a page were copied, so that they are copied once more.
 priv fn Doc.forget_annots(d: Doc, page: u32, mut im: Import) {
@@ -248,17 +283,19 @@ priv fn Doc.import_marks(mut d: Doc, src: Doc, list: [u64], made: [u32], top: u3
 // ---- Form fields that come with copied pages -------------------------------------------------
 
 /// Lists the fields of newly copied pages in the document's form, under names that do not clash.
-/// `list` holds the page numbers in `src`. Fields come with their places on these pages; with `all`,
-/// every field comes.
-priv fn Doc.adopt_fields(mut d: Doc, src: Doc, mut im: Import, list: [u64], all: bool) fails { Error } {
+/// `list` holds the page numbers in `src`. Fields come with their places on these pages. With all
+/// pages, the fields that have no place at all come too.
+priv fn Doc.adopt_fields(mut d: Doc, src: Doc, mut im: Import, list: [u64]) fails { Error } {
     // Viewers ignore fields of a file without a form. Giving them one would change how pages look.
     let has_form = src.root() is .Some(r) && src.get_dict(r, "AcroForm").is_some()
     if !has_form || list.is_empty() { return }
     let places: Vec<u32> = []
     for i in list {
-        for a in src.annots_of(src.pages[i]) { if as_dict(src.at(a)) is .Some(x) && is_named(x, "Subtype", "Widget") { places.push(a) } }
+        for a in src.annots_of(src.pages[i]) {
+            if as_dict(src.at(a)) is .Some(x) && (is_named(x, "Subtype", "Widget") || a.to_u64() < im.is_page.len() && im.is_page[a.to_u64()] && !is_named(x, "Type", "Page")) { places.push(a) }
+        }
     }
-    if all {
+    if src.covers(list) {
         for f in src.fields() {
             if f.widgets.is_empty() { places.push(f.num) }
             for w in f.widgets { places.push(w) }
@@ -274,6 +311,8 @@ priv fn Doc.adopt_fields(mut d: Doc, src: Doc, mut im: Import, list: [u64], all:
         for _ in 0..MAX_DEPTH {
             let _ = d.fetch(mut im, at)?
             let fresh = im.live.insert(at)
+            // `fetch` only copies what is no field.
+            if fresh && im.is_page[at.to_u64()] { im.queue.push(at) }
             let up = if as_dict(src.at(at)) is .Some(x) { ref_of(x, "Parent") ?? 0 } else { 0 }
             if up == 0 || as_dict(src.at(up)).is_none() {
                 if seen.insert(at) { tops.push(im.map[at.to_u64()]) }

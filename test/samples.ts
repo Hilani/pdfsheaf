@@ -96,3 +96,18 @@ export const includes = (bytes: Uint8Array, text: string): boolean => {
   }
   return false;
 };
+
+/** The bytes of a document as saved, followed by what its packed streams hold. */
+export const opened = async (doc: { save(options: { compact: boolean }): Uint8Array }): Promise<Uint8Array> => {
+  const bytes = doc.save({ compact: false });
+  const parts: Uint8Array[] = [bytes];
+  const text = Array.from(bytes, (b) => String.fromCharCode(b)).join("");
+  for (const m of text.matchAll(/\/Length (\d+)[^>]*>>\s*stream\n/g)) {
+    const from = m.index + m[0].length;
+    try {
+      const packed = new Blob([bytes.slice(from, from + Number(m[1]))]).stream().pipeThrough(new DecompressionStream("deflate"));
+      parts.push(new Uint8Array(await new Response(packed).arrayBuffer()));
+    } catch { /* not packed */ }
+  }
+  return new Uint8Array(await new Blob(parts as BlobPart[]).arrayBuffer());
+};

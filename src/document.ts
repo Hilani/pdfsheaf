@@ -256,14 +256,14 @@ export class PDF {
     const count = core.pages.length;
     const at = options.at ?? count;
     if (!Number.isInteger(at) || at < 0 || at > count) throw new ArgumentError(`cannot insert at ${at}: the document has ${count} pages`);
-    const made = this.#withSource(source, options.password, (handle, pages) => {
+    const made = this.#change(() => this.#withSource(source, options.password, (handle, pages) => {
       const list = selectFrom(options.pages, pages.length);
       if (list.length === 0) return [];
       const flags = (options.bookmarks === false ? 0 : 1) | (options.title === undefined ? 0 : 2);
       return JSON.parse(
         core.engine.callText("append", core.handle, handle, BigUint64Array.from(list, BigInt), BigInt(at), title, flags),
       ) as number[];
-    });
+    }));
     core.pagesChanged();
     return made.map((num) => this.#page(num));
   }
@@ -274,7 +274,7 @@ export class PDF {
     const count = this.pageCount;
     const to = at ?? count;
     if (!Number.isInteger(to) || to < 0 || to > count) throw new ArgumentError(`cannot insert at ${to}: the document has ${count} pages`);
-    const num = Number(this.#core.change("add_blank", BigInt(to), width, height));
+    const num = this.#change(() => Number(this.#core.change("add_blank", BigInt(to), width, height)));
     this.#core.pagesChanged();
     return this.#page(num);
   }
@@ -354,7 +354,7 @@ export class PDF {
   rotate(degrees: number, pages?: PageSelection): void {
     if (!Number.isInteger(degrees) || degrees % 90 !== 0) throw new ArgumentError("pages turn by multiples of 90 degrees");
     const nums = this.#nums(pages);
-    this.#core.engine.spend(() => {
+    this.#change(() => {
       for (const num of nums) this.#core.change("set", num, "Rotate", String((((this.#page(num).rotation + degrees) % 360) + 360) % 360));
     });
   }
@@ -391,7 +391,7 @@ export class PDF {
         this.#report(options.onProgress, i + 1, nums.length);
       }
     };
-    this.#withSource(source, options.password, draw);
+    this.#change(() => this.#withSource(source, options.password, draw));
   }
 
   /**
@@ -410,7 +410,7 @@ export class PDF {
     if (typeof size !== "number" || !(size > 0 && size < 1e6)) throw new ArgumentError("the font size must be a number above 0");
     const color = colorOf(options.color ?? [0, 0, 0]);
     const opacity = opacityOf(options);
-    // Every text is checked before the first page changes.
+    // The texts come first. A function that makes them can look at the document, or change it.
     const lines = nums.map((num) => {
       const line = typeof text === "function" ? text(this.#page(num), core.indexOf(num)) : text;
       str(line, "the text of a label");
@@ -418,7 +418,7 @@ export class PDF {
       return line;
     });
     const widths = new Map<string, number>();
-    core.engine.spend(() => {
+    this.#change(() => {
       for (const line of new Set(lines)) {
         widths.set(line, (JSON.parse(core.engine.callText("label_width", core.handle, line, BigInt(font))) as [number])[0]);
       }
@@ -468,7 +468,7 @@ export class PDF {
       list.push([pdfName(name), value]);
     }
     if (list.length === 0) return;
-    core.engine.spend(() => {
+    this.#change(() => {
       const old = core.value<{ at?: [number, string]; d?: unknown }>(0, "Info");
       let info = old?.d ? old.at : undefined;
       if (!info || info[1] !== "" || info[0] === 0) {
@@ -498,7 +498,7 @@ export class PDF {
     if (target.page !== undefined && target.url !== undefined) throw new ArgumentError("a bookmark leads to a page or to a web address, not to both");
     const dest = target.page === undefined ? "" : `[${this.page(target.page).object} 0 R /Fit]`;
     const flags = (target.italic ? 1 : 0) | (target.bold ? 2 : 0) | (target.open === false ? 0 : 4);
-    return Number(this.#core.change("add_outline", parent, title, dest, url, new Float64Array(3), flags));
+    return this.#change(() => Number(this.#core.change("add_outline", parent, title, dest, url, new Float64Array(3), flags)));
   }
 
   /** Removes every bookmark. */
@@ -511,7 +511,7 @@ export class PDF {
     if (str(name, "the name") === "") throw new ArgumentError("an attachment needs a name");
     const bytes = typeof data === "string" ? new TextEncoder().encode(data) : asBytes(data);
     if (!bytes) throw new ArgumentError("the content of an attachment must be bytes or text");
-    this.#core.change("attach", name, bytes, maybe(type, "type"), maybe(description, "description"));
+    this.#change(() => this.#core.change("attach", name, bytes, maybe(type, "type"), maybe(description, "description")));
   }
 
   /**
@@ -522,19 +522,21 @@ export class PDF {
     const { flatten = false } = given(options);
     const core = this.#core;
     const fields = this.fields();
+    const all = given(values, "the values");
     const named = new Map<string, FormField[]>();
     const ends = new Map<string, FormField[]>();
     const add = (to: typeof named, key: string, field: FormField): void => void (to.get(key)?.push(field) ?? to.set(key, [field]));
-    const wanted = new Set(Object.keys(given(values, "the values")));
+    const wanted = new Set(Object.keys(all));
+    // Only endings that somebody may ask for: a file can have long names that are full of dots.
+    const sizes = new Set([...wanted].map((name) => name.length));
     for (const field of fields) {
-      add(named, field.name, field);
-      for (let at = field.name.indexOf("."); at >= 0; at = field.name.indexOf(".", at + 1)) {
-        // Only the endings that somebody asks for: names can be long and full of dots.
-        const end = field.name.length - at < 1000 ? field.name.slice(at + 1) : "";
-        if (wanted.has(end)) add(ends, end, field);
+      const { name } = field;
+      add(named, name, field);
+      for (const size of sizes) {
+        if (size < name.length && name[name.length - size - 1] === "." && wanted.has(name.slice(-size))) add(ends, name.slice(-size), field);
       }
     }
-    const todo = Object.entries(values).map(([name, value]) => {
+    const todo = Object.entries(all).map(([name, value]) => {
       const exact = named.get(name) ?? [];
       const hits = exact.length > 0 ? exact : (ends.get(name) ?? []);
       const [field] = hits;
@@ -542,7 +544,7 @@ export class PDF {
       if (exact.length === 0 && hits.length > 1) throw new ArgumentError(`several form fields end in "${name}"; use the full name`);
       return [field.name, ...valuesFor(field, value)];
     });
-    core.engine.spend(() => {
+    this.#change(() => {
       core.change("fill", JSON.stringify(todo), flatten ? 3 : 1);
       if (flatten) this.flatten();
     });
@@ -551,9 +553,10 @@ export class PDF {
   /** Makes form fields part of the page, and removes the form. With `annotations`, notes, stamps and highlights too, but no links. */
   flatten(options?: { annotations?: boolean }): void {
     const { annotations = false } = given(options);
-    this.#core.engine.spend(() => {
-      if (annotations) for (const num of this.#core.pages) this.#core.change("flatten", num, 1);
+    this.#change(() => {
+      // The form goes first: it draws fields that have no appearance yet.
       this.#core.change("flatten", 0, 0);
+      if (annotations) for (const num of this.#core.pages) this.#core.change("flatten", num, 1);
     });
   }
 
@@ -583,13 +586,16 @@ export class PDF {
     const options = given(wanted);
     const user = maybe(options.userPassword, "userPassword");
     const owner = maybe(options.ownerPassword, "ownerPassword");
+    // What counts is what is left after invisible characters are gone.
+    const [plainUser, plainOwner] = [String(preparePassword(user)), String(preparePassword(owner))];
+    if ((user !== "" && plainUser === "") || (owner !== "" && plainOwner === "")) throw new ArgumentError("a password needs characters that one can see");
     if (user === "" && owner === "") throw new ArgumentError("encryption needs a user password, an owner password or both");
     const permissions = given(options.permissions, "permissions");
     for (const name of Object.keys(permissions)) {
       if (!PERMISSION_BITS.some(([known]) => known === name)) throw new ArgumentError(`there is no permission "${name}"; the names are ${PERMISSION_BITS.map(([n]) => n).join(", ")}`);
     }
     const limits = Object.values(permissions).includes(false);
-    if (limits && (owner === "" || owner === user)) {
+    if (limits && (owner === "" || plainOwner === plainUser)) {
       throw new ArgumentError("permissions need an owner password that differs from the user password, or everyone can change them");
     }
     for (const password of [user, owner]) {
@@ -644,6 +650,14 @@ export class PDF {
 
   // ---- Inside --------------------------------------------------------------------------------
 
+  /** A change that is either done or not: see `Core.atomic`. */
+  #change<T>(change: () => T): T {
+    return this.#core.atomic(change, () => {
+      // New objects can get the numbers of the pages that are gone again.
+      for (const num of this.#made.keys()) if (this.#core.indexOf(num) < 0) this.#made.delete(num);
+    });
+  }
+
   #report(progress: Progress | undefined, done: number, total: number): void {
     if (progress) this.#core.engine.pause(() => progress(done, total));
   }
@@ -663,7 +677,7 @@ export class PDF {
 
   #setPages(order: readonly number[]): void {
     const list = Uint32Array.from(order, (i) => this.#core.pages[i] as number);
-    this.#core.change("set_pages", list);
+    this.#change(() => this.#core.change("set_pages", list));
     this.#core.pagesChanged();
   }
 
@@ -812,7 +826,8 @@ export class Page {
     }));
     if (list.length === 0) throw new ArgumentError("highlight needs a box, or a list of boxes");
     if (!boxes.every(Number.isFinite)) throw new ArgumentError("a box needs the numbers x0, y0, x1 and y1");
-    this.#core.change("highlight", this.#here(), boxes, Float64Array.from(colorOf(options.color ?? [1, 0.92, 0.23])), maybe(options.note, "note"));
+    const [page, color, note] = [this.#here(), Float64Array.from(colorOf(options.color ?? [1, 0.92, 0.23])), maybe(options.note, "note")];
+    this.#core.atomic(() => this.#core.change("highlight", page, boxes, color, note), () => {});
   }
 
   /**
@@ -822,12 +837,15 @@ export class Page {
   strip(what: { text?: boolean; images?: boolean }): void {
     const { text = false, images = false } = given(what);
     const flags = (text ? 1 : 0) | (images ? 2 : 0);
-    if (flags) this.#core.change("strip", this.#here(), flags);
+    const page = this.#here();
+    if (flags) this.#core.atomic(() => this.#core.change("strip", page, flags), () => {});
   }
 
   /** Turns a box of this page into a place on the displayed page, from its top left corner. For drawing over a rendered page. */
   toView(rect: Rect, scale = 1): { left: number; top: number; width: number; height: number } {
-    const b = boundsOf(rect, this.displayMatrix());
+    const { x0, y0, x1, y1 } = given(rect, "the box");
+    if (![x0, y0, x1, y1, scale].every(Number.isFinite)) throw new ArgumentError("a box needs the numbers x0, y0, x1 and y1");
+    const b = boundsOf({ x0, y0, x1, y1 }, this.displayMatrix());
     return { left: b.x0 * scale, top: (this.height - b.y1) * scale, width: (b.x1 - b.x0) * scale, height: (b.y1 - b.y0) * scale };
   }
 

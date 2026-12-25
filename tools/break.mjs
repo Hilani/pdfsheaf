@@ -29,7 +29,7 @@ const BREAKS = [
   ["src/core.ts", "wrong limits are accepted", "if (typeof value !== \"number\" || !(value > 0))", "if (typeof value !== \"number\")"],
   ["src/core.ts", "a locked file counts as open", "return info.encrypted && info.access === 0;", "return info.encrypted && info.access < 0;"],
   ["src/core.ts", "Latin-1 passwords are not tried", "codes.every((c) => c < 256)", "codes.every((c) => c < 128)"],
-  ["src/core.ts", "a copy of a changed document is used again", "if (known?.version === other.version)", "if (known && known.version <= other.version)"],
+  ["src/core.ts", "a copy of a changed document is used again", "if (guest?.version !== other.version)", "if (guest === undefined)"],
   ["src/core.ts", "page labels are kept after a change", "if (this.#labels?.version !== this.version)", "if (!this.#labels)"],
   ["src/core.ts", "a page number past the end is accepted", "i < 0 || i >= count) throw new ArgumentError(`there is no page", "i < 0 || i > count) throw new ArgumentError(`there is no page"],
   ["src/document.ts", "the random seed is always the same", "  crypto.getRandomValues(bytes);\n", ""],

@@ -38,6 +38,7 @@ priv fn Doc.walk_pages(mut d: Doc, num: u32, parent: u32, depth: u64, above: Dic
     let n = num.to_u64()
     if depth > MAX_DEPTH || n >= seen.len() || out.len() >= MAX_PAGES { return false }
     if seen[n] {
+        if d.at(num) is .Dict(x) && x.has("Kids") { d.warn("A part of the page tree is listed twice; its pages are there once") }
         // A page that is listed twice is there twice. Here every page needs an object of its own.
         if d.at(num) is .Dict(x) && is_named(x, "Type", "Page") && !x.has("Kids") && depth > 0 {
             let same = x.clone()

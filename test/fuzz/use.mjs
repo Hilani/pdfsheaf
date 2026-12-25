@@ -1,6 +1,6 @@
 /**
  * Runs everything the API can do on one file. Only documented errors may come out. What is saved must open again, with the same pages,
- * text, bookmarks and attachments.
+ * text, bookmarks and attachments. When a call fails, the document must be as it was before, to the last byte.
  */
 import { ArgumentError, LimitError, PDF, PdfError } from "../../dist/node.js";
 
@@ -103,6 +103,7 @@ export async function use(bytes, options = {}) {
       attempt(() => d.save({ dedupe: true }));
       d.encrypt({ userPassword: "" , ownerPassword: "o" });
     });
+    takeBack(doc, attempt);
     const part = attempt(() => doc.extract([n - 1, 0].slice(0, n)));
     if (part) {
       const saved = attempt(() => part.save());
@@ -116,4 +117,44 @@ export async function use(bytes, options = {}) {
   }
   doc.close();
   return errors;
+}
+
+const STOP = new Error("stop");
+
+/** Changes everything from within a call that then fails. */
+function takeBack(doc, attempt) {
+  attempt(() => doc.save({ compact: false }));
+  const before = attempt(() => doc.save({ compact: false }));
+  if (!before) return;
+  try {
+    doc.label("x", {
+      onProgress: () => {
+        attempt(() => doc.clean({ links: true, metadata: true }));
+        for (const f of attempt(() => doc.fields().slice(0, 5)) ?? []) {
+          attempt(() => doc.fill({ [f.name]: f.type === "checkbox" ? true : f.type === "text" ? "Ada" : (f.options[0]?.value ?? "x") }), true);
+        }
+        attempt(() => doc.append(doc, { pages: 0, title: "x" }));
+        attempt(() => doc.stamp(doc, { sourcePage: 0, scale: 0.3 }));
+        attempt(() => doc.addBlankPage({ width: 100, height: 100 }, 0));
+        attempt(() => doc.page(1).strip({ text: true, images: true }));
+        attempt(() => doc.page(1).highlight({ x0: 1, y0: 2, x1: 30, y1: 40 }));
+        attempt(() => doc.rotate(90));
+        attempt(() => doc.remove(1));
+        attempt(() => doc.flatten({ annotations: true }));
+        attempt(() => doc.setMetadata({ title: "T", author: null }));
+        attempt(() => doc.addBookmark("B", { page: 0 }));
+        attempt(() => doc.removeBookmarks());
+        attempt(() => doc.attach("fuzz-0816.txt", "a"));
+        attempt(() => doc.save({ dedupe: true }));
+        throw STOP;
+      },
+    });
+  } catch (e) {
+    if (e !== STOP) {
+      attempt(() => { throw e; });
+      return;
+    }
+  }
+  const after = attempt(() => doc.save({ compact: false }));
+  if (after && Buffer.compare(before, after) !== 0) throw new Error("a call that failed left something behind");
 }
