@@ -26,7 +26,7 @@ pub fn Doc.open_within(move data: Vec<u8>, password: [u8], max_stream: u64, max_
         while p < n && v.len() < 8 && (is_digit(d.data[p]) || d.data[p] == '.') { v.push_byte(d.data[p]); p += 1 }
         if !v.is_empty() { d.version = v }
     }
-    d.budget = 64_000_000 + n * 24
+    d.budget = 16_000_000 + n * 24
     let found: Vec<Located> = []
     let ok = try { d.read_sections(base, mut found)?; true } catch { _ => false }
     if !ok || ref_of(d.trailer, "Root") is .None {
@@ -290,6 +290,7 @@ priv fn Doc.load_all(mut d: Doc) fails { Error } {
     d.unpack(kept, move packed)?
     if d.rebuilt { d.unpack_everything()? }
     d.waiting.clear()
+    d.drop_dangling()
     if d.root().is_none() || !d.has_pages() { d.find_catalog() }
     d.list_pages()?
     if !d.is_locked() { d.settle_root()? }
@@ -299,7 +300,7 @@ priv fn Doc.load_all(mut d: Doc) fails { Error } {
 priv fn Doc.settle_root(mut d: Doc) fails { Error } {
     let direct: Option<Dict> = .None
     if d.root() is .Some(r) {
-        if ref_of(d.trailer, "Root").is_some() { return }
+        if ref_of(d.trailer, "Root") is .Some(n) && d.at(n) is .Dict(_) { return }
         direct = .Some(r.to_owned())
     } else {
         if d.pages.is_empty() { fail .Malformed("there is no document catalog and there are no pages") }

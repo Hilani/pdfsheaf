@@ -136,6 +136,52 @@ describe("limits", () => {
   });
 });
 
+describe("damaged files", () => {
+  /** Opens a file, saves it and opens the result. */
+  const again = async (doc: PDF): Promise<PDF> => PDF.open(doc.save());
+
+  it("can be saved when the page tree leads nowhere, or to a page", async () => {
+    const page = "<</Type/Page/MediaBox[0 0 99 99]/Contents 3 0 R/Resources<</Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>>>";
+    for (const tree of ["9 0 R", "2 0 R", "1 0 R", "3 0 R"]) {
+      const doc = await PDF.open(pdf([`<</Type/Catalog/Pages ${tree}>>`, page, stream("BT /F 9 Tf 9 9 Td (here) Tj ET")]));
+      expect(doc.pageCount, tree).toBe(1);
+      const back = await again(doc);
+      expect(back.pageCount, tree).toBe(1);
+      expect(back.text(), tree).toBe("here");
+    }
+  });
+
+  it("never give an old reference to a new object", async () => {
+    // Object 5 does not exist. It is also the number of the next object that is added.
+    const bytes = pdf([
+      "<</Type/Catalog/Pages 2 0 R/OpenAction 5 0 R/AA 6 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 99 99]>>",
+      "<</Type/Page/Parent 2 0 R/Contents[4 0 R 5 0 R]>>", stream(""),
+    ]);
+    const doc = await PDF.open(bytes);
+    doc.setMetadata({ title: "new" });
+    doc.attach("a.js", "app.alert(1)", { type: "text/javascript" });
+    expect(new TextDecoder("latin1").decode(doc.save({ compact: false }))).toMatch(/\/OpenAction null/);
+  });
+
+  it("have a catalog, metadata and boxes that are something else", async () => {
+    const page = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100000000000 100000000000]>>";
+    const pagesNode = "<</Type/Pages/Kids[3 0 R]/Count 1>>";
+    const doc = await PDF.open(pdf(["<</Type/Catalog/Pages 2 0 R/Metadata 4 0 R>>", pagesNode, page, "[1 2 3]"], "/Info 4 0 R"));
+    expect(doc.xmp()).toBeNull();
+    expect(doc.metadata()).toEqual({ custom: {} });
+    expect(doc.page(0).width).toBe(612);
+    doc.label("fits");
+    doc.setMetadata({ title: "T" });
+    expect((await again(doc)).metadata()).toEqual({ title: "T", custom: {} });
+    const odd = await PDF.open(pdf(["4 0 R", pagesNode, "<</Type/Page/Parent 2 0 R>>", "<</Type/Font>>", "<</(x)(y)/ (nameless)>>"], "/Info 5 0 R"));
+    odd.addBookmark("B", { page: 0 });
+    odd.attach("a", "b");
+    const back = await again(odd);
+    expect([back.pageCount, back.bookmarks().length, back.attachments().length]).toEqual([1, 1, 1]);
+    expect(odd.extract(0).pageCount).toBe(1);
+  });
+});
+
 describe("lifetime", () => {
   it("ends with close", async () => {
     const doc = await PDF.open(form());

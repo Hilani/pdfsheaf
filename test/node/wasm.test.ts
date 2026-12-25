@@ -87,6 +87,18 @@ describe("harden-wasm", () => {
     expect(x.memory.buffer.byteLength).toBe(3 * 65_536);
   });
 
+  it("grows a large memory by more than one page at a time, but never past the ceiling", () => {
+    const x = start();
+    x.memory_pages.value = 50;
+    expect(x.grow(39)).toBe(1);
+    expect(x.grow(1)).toBe(40);
+    expect(x.memory.buffer.byteLength).toBe(45 * 65_536);
+    expect(x.grow(1)).toBe(45);
+    expect(x.memory.buffer.byteLength).toBe(50 * 65_536);
+    expect(x.memory_refused.value).toBe(0);
+    expect(x.grow(1)).toBe(-1);
+  });
+
   it("makes long copies and fills pay for their length", () => {
     const x = start();
     x.work_left.value = 5_000n;

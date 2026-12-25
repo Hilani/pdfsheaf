@@ -2,6 +2,7 @@
 
 import { type Arg, Engine, type EngineLimits } from "./engine.js";
 import { ArgumentError, LimitError, PasswordError } from "./errors.js";
+import { nameText } from "./syntax.js";
 import type { EncryptOptions, Limits, OpenOptions, PageSelection, PdfInput } from "./types.js";
 
 /** Where the values of a dictionary come from, as `Doc.value_json` in the engine writes them. */
@@ -136,6 +137,12 @@ export function openIn(engine: Engine, pieces: readonly Uint8Array[], password: 
   return handle;
 }
 
+/** A value as text. Containers have none. */
+function textOf(value: Value | undefined): string | undefined {
+  if (typeof value === "object" && value !== null) return "t" in value ? value.t : "n" in value ? nameText(value.n) : undefined;
+  return value === undefined || value === null ? undefined : String(value);
+}
+
 export class Core {
   readonly engine: Engine;
   readonly handle: bigint;
@@ -148,6 +155,7 @@ export class Core {
   readonly #guests = new Map<Core, { version: number; handle: bigint }>();
   #pages: number[] | undefined;
   #places: Map<number, number> | undefined;
+  #labels: { version: number; list: string[] } | undefined;
 
   constructor(module: WebAssembly.Module, engine: Engine, handle: bigint, limits: EngineLimits & { input: number }) {
     this.module = module;
@@ -208,6 +216,12 @@ export class Core {
     return this.#places.get(page) ?? -1;
   }
 
+  /** What viewers show as page numbers. */
+  get labels(): readonly string[] {
+    if (this.#labels?.version !== this.version) this.#labels = { version: this.version, list: this.json<string[]>("labels") };
+    return this.#labels.list;
+  }
+
   /** Checks page numbers and gives them as a list. */
   select(selection: PageSelection | undefined): number[] {
     const count = this.pages.length;
@@ -226,6 +240,19 @@ export class Core {
   value<T = Value>(object: number, path: string): T | undefined {
     const raw = this.text("get", object, path, 1);
     return raw === "" ? undefined : (JSON.parse(raw) as T);
+  }
+
+  /** The entries of a dictionary that hold text, with the ones that are stored elsewhere followed. */
+  texts(object: number, path: string): [string, string][] {
+    return this.engine.spend(() => {
+      const entries = this.value<{ d?: [string, Value][] }>(object, path)?.d ?? [];
+      const out: [string, string][] = [];
+      for (const [name, value] of entries) {
+        const text = textOf(typeof value === "object" && value !== null && "r" in value ? this.value(value.r[0], "") : value);
+        if (text !== undefined) out.push([name, text]);
+      }
+      return out;
+    });
   }
 
   /**

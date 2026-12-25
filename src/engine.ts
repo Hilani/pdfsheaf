@@ -39,6 +39,7 @@ let ids = 0n;
 export class Engine {
   #x: Exports | undefined;
   #failure: PdfError | undefined;
+  #busy = false;
   readonly #budget: bigint;
   readonly #limits: EngineLimits;
 
@@ -89,16 +90,33 @@ export class Engine {
     this.#x = undefined;
   }
 
-  /** Runs one operation of the API, which may make many calls, with a full work counter. */
+  /**
+   * Runs one operation of the API with a full work counter. What it consists of shares that counter, however many calls it makes: an
+   * operation inside another one does not get a new counter.
+   */
   spend<T>(operation: () => T): T {
     const x = this.#alive();
-    const before = x.work_left.value;
+    if (this.#busy) return operation();
+    this.#busy = true;
     x.work_left.value = this.#budget;
     x.memory_refused.value = 0;
     try {
       return operation();
     } finally {
-      x.work_left.value = before;
+      this.#busy = false;
+    }
+  }
+
+  /** Runs code of the caller in the middle of an operation. What it asks of the document is an operation of its own. */
+  pause<T>(callback: () => T): T {
+    const x = this.#alive();
+    const left = x.work_left.value;
+    this.#busy = false;
+    try {
+      return callback();
+    } finally {
+      this.#busy = true;
+      x.work_left.value = left;
     }
   }
 

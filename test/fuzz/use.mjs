@@ -1,5 +1,8 @@
-/** Runs everything the API can do on one file. Only documented errors may come out, and what is saved must open again. */
-import { LimitError, PDF, PdfError } from "../../dist/node.js";
+/**
+ * Runs everything the API can do on one file. Only documented errors may come out. What is saved must open again, with the same pages,
+ * text, bookmarks and attachments.
+ */
+import { ArgumentError, LimitError, PDF, PdfError } from "../../dist/node.js";
 
 export const LIMITS = { memory: 256 * 1024 * 1024, work: 3000, stream: 32 * 1024 * 1024 };
 
@@ -7,11 +10,13 @@ export async function use(bytes, options = {}) {
   const limits = options.limits ?? LIMITS;
   const errors = [];
   let doc;
-  const attempt = (f) => {
+  /** `mayRefuse`: the arguments come from the file, so they may be wrong. Everywhere else they are right, whatever the file is. */
+  const attempt = (f, mayRefuse = false) => {
     try {
       return f();
     } catch (e) {
       if (!(e instanceof PdfError) || e.code === "engine" || e.code === "closed" || e.code === "load") throw e;
+      if (e instanceof ArgumentError && !mayRefuse) throw e;
       errors.push(e instanceof LimitError ? `limit ${e.limit}` : e.code);
       return undefined;
     }
@@ -50,7 +55,15 @@ export async function use(bytes, options = {}) {
     attempt(() => page.images().slice(0, 5).map((i) => attempt(() => i.file())));
   }
   const n = pages.length;
-  await fresh(() => {});
+  const saved = attempt(() => doc.save());
+  if (saved) {
+    const back = await PDF.open(saved, { limits: { ...limits, memory: 2 * limits.memory, work: 2 * limits.work } });
+    const what = (d) => [d.pageCount, d.text(), JSON.stringify(d.bookmarks().map((b) => [b.title, b.page, b.url])), d.attachments().map((a) => a.name).join()];
+    const before = attempt(() => what(doc));
+    const after = before && attempt(() => what(back));
+    if (after) before.forEach((x, i) => { if (x !== after[i]) throw new Error(`saving changed the ${["pages", "text", "bookmarks", "attachments"][i]}`); });
+    back.close();
+  }
   await fresh((d) => d.clean({ links: true, metadata: true }));
   if (n > 0) {
     await fresh((d) => {
@@ -62,7 +75,7 @@ export async function use(bytes, options = {}) {
     });
     await fresh((d) => {
       for (const f of d.fields().slice(0, 10)) {
-        attempt(() => d.fill({ [f.name]: f.type === "checkbox" ? true : f.type === "text" ? "Ada ä" : (f.options[0]?.value ?? f.states[0] ?? "x") }));
+        attempt(() => d.fill({ [f.name]: f.type === "checkbox" ? true : f.type === "text" ? "Ada ä" : (f.options[0]?.value ?? f.states[0] ?? "x") }), true);
       }
       d.flatten();
     });

@@ -1,4 +1,4 @@
-import { Core, type RawInfo, type Value, asBytes, fillLimits, openIn, readInput } from "./core.js";
+import { Core, type RawInfo, asBytes, fillLimits, openIn, readInput } from "./core.js";
 import type { Engine } from "./engine.js";
 import { ArgumentError, PdfError } from "./errors.js";
 import { type Matrix, boundsOf, chain, invert, placeAt, toDisplay, turn, zoom } from "./geometry.js";
@@ -122,7 +122,7 @@ export class PDF {
     this.#core.engine.spend(() => {
       for (const [i, num] of nums.entries()) {
         out.push(this.#core.engine.callText("text", this.#core.handle, num, options.layout ? 1 : 0));
-        options.onProgress?.(i + 1, nums.length);
+        this.#report(options.onProgress, i + 1, nums.length);
       }
     });
     return out.join(options.separator ?? "\n\n");
@@ -143,7 +143,7 @@ export class PDF {
         const found = JSON.parse(engine.callText("search", handle, query, BigInt(page), BigInt(page + 1), most, options.matchCase ? 1 : 0)) as
           { page: number; text: string; rects: number[][] }[];
         for (const hit of found) hits.push({ page: hit.page, text: hit.text, rects: hit.rects.map(rectOf) });
-        options.onProgress?.(i + 1, pages.length);
+        this.#report(options.onProgress, i + 1, pages.length);
       }
     });
     return hits;
@@ -153,15 +153,13 @@ export class PDF {
     const out: Partial<Metadata> = {};
     const custom: [string, string][] = [];
     const known = new Map<string, keyof typeof INFO_KEYS>(Object.entries(INFO_KEYS).map(([ours, pdf]) => [pdf, ours as keyof typeof INFO_KEYS]));
-    for (const [name] of this.#infoEntries()) {
-      const text = textOf(this.#core.value(0, `Info/${name}`));
-      if (text === undefined) continue;
+    for (const [name, text] of this.#core.texts(0, "Info")) {
       const key = known.get(name);
       if (key === "created" || key === "modified") {
         const date = parseDate(text);
         if (date) out[key] = date;
       } else if (key) out[key] = text;
-      else custom.push([nameText(name), text]);
+      else if (name !== "") custom.push([nameText(name), text]);
     }
     // `fromEntries` makes plain properties, whatever the names are.
     return { ...out, custom: Object.fromEntries(custom) };
@@ -169,9 +167,9 @@ export class PDF {
 
   /** The XMP metadata as it is in the file: XML, or `null`. */
   xmp(): string | null {
-    const at = this.#core.value<{ at?: [number, string] }>(0, "Root/Metadata")?.at;
-    if (!at || at[1] !== "") return null;
-    return new TextDecoder().decode(this.#core.bytes("data", at[0], 1));
+    const meta = this.#core.value<{ at?: [number, string]; x?: unknown }>(0, "Root/Metadata");
+    if (!meta?.at || !meta.x || meta.at[1] !== "") return null;
+    return new TextDecoder().decode(this.#core.bytes("data", meta.at[0], 1));
   }
 
   bookmarks(): Bookmark[] {
@@ -329,10 +327,10 @@ export class PDF {
   /** Turns pages clockwise by a multiple of 90 degrees, on top of the turn they have. */
   rotate(degrees: number, pages?: PageSelection): void {
     if (!Number.isInteger(degrees) || degrees % 90 !== 0) throw new ArgumentError("pages turn by multiples of 90 degrees");
-    for (const num of this.#nums(pages)) {
-      const page = this.#page(num);
-      this.#core.change("set", num, "Rotate", String((((page.rotation + degrees) % 360) + 360) % 360));
-    }
+    const nums = this.#nums(pages);
+    this.#core.engine.spend(() => {
+      for (const num of nums) this.#core.change("set", num, "Rotate", String((((this.#page(num).rotation + degrees) % 360) + 360) % 360));
+    });
   }
 
   /**
@@ -362,7 +360,7 @@ export class PDF {
           invert(target.displayMatrix()),
         );
         core.engine.callText("stamp", core.handle, num, handle, page, Float64Array.from([...m, opacity]), options.under ? 0 : 1);
-        options.onProgress?.(i + 1, nums.length);
+        this.#report(options.onProgress, i + 1, nums.length);
       }
     };
     if (own) {
@@ -412,7 +410,7 @@ export class PDF {
         if (line !== "") {
           core.engine.callText("label", core.handle, num, line, BigInt(font), Float64Array.from([...color, opacity, ...m]), options.under ? 0 : 1);
         }
-        options.onProgress?.(i + 1, nums.length);
+        this.#report(options.onProgress, i + 1, nums.length);
       }
     });
   }
@@ -441,23 +439,22 @@ export class PDF {
       list.push([pdfName(name), value]);
     }
     if (list.length === 0) return;
-    let info = core.value<{ at?: [number, string] }>(0, "Info")?.at;
-    if (!info || info[1] !== "" || info[0] === 0) {
-      const entries = this.#infoEntries();
-      const num = Number(core.change("add", "<<>>"));
-      for (const [name] of entries) {
-        const text = textOf(core.value(0, `Info/${name}`));
-        if (text !== undefined) core.change("set", num, name, pdfString(text));
+    core.engine.spend(() => {
+      const old = core.value<{ at?: [number, string]; d?: unknown }>(0, "Info");
+      let info = old?.d ? old.at : undefined;
+      if (!info || info[1] !== "" || info[0] === 0) {
+        // It must be an object of its own, and here it is part of the trailer or missing.
+        const entries = core.texts(0, "Info").map(([name, text]) => `/${name} ${pdfString(text)}`);
+        info = [Number(core.change("add", `<<${entries.join("")}>>`)), ""];
+        core.change("set", 0, "Info", `${info[0]} 0 R`);
       }
-      core.change("set", 0, "Info", `${num} 0 R`);
-      info = [num, ""];
-    }
-    const has = new Set(this.#infoEntries().map(([name]) => name));
-    for (const [name, value] of list) {
-      if (value !== null) core.change("set", info[0], name, pdfString(value));
-      else if (has.has(name)) core.change("remove", info[0], name);
-    }
-    if (!options.keepXmp && core.value(0, "Root/Metadata") !== undefined) core.change("remove", this.#root(), "Metadata");
+      const has = new Set(core.texts(0, "Info").map(([name]) => name));
+      for (const [name, value] of list) {
+        if (value !== null) core.change("set", info[0], name, pdfString(value));
+        else if (has.has(name)) core.change("remove", info[0], name);
+      }
+      if (!options.keepXmp && core.value(0, "Root/Metadata") !== undefined) core.change("remove", this.#root(), "Metadata");
+    });
   }
 
   /** Adds a bookmark at the end of its level and returns its `id`. */
@@ -485,6 +482,7 @@ export class PDF {
    * Every name is checked before the first field changes. With `flatten`, the values become part of the page and nobody can change them.
    */
   fill(values: Record<string, FieldValue>, options: { flatten?: boolean } = {}): void {
+    const core = this.#core;
     const fields = this.fields();
     const todo = Object.entries(values).map(([name, value]) => {
       const exact = fields.filter((f) => f.name === name);
@@ -494,14 +492,18 @@ export class PDF {
       if (exact.length === 0 && hits.length > 1) throw new ArgumentError(`several form fields end in "${name}"; use the full name`);
       return [field.name, JSON.stringify(valuesFor(field, value))] as const;
     });
-    for (const [name, list] of todo) this.#core.change("fill", name, list, 1);
-    if (options.flatten) this.flatten();
+    core.engine.spend(() => {
+      for (const [name, list] of todo) core.change("fill", name, list, 1);
+      if (options.flatten) this.flatten();
+    });
   }
 
   /** Makes form fields part of the page, and removes the form. With `annotations`, notes, stamps and highlights too, but no links. */
   flatten(options: { annotations?: boolean } = {}): void {
-    if (options.annotations) for (const num of this.#core.pages) this.#core.change("flatten", num, 1);
-    this.#core.change("flatten", 0, 0);
+    this.#core.engine.spend(() => {
+      if (options.annotations) for (const num of this.#core.pages) this.#core.change("flatten", num, 1);
+      this.#core.change("flatten", 0, 0);
+    });
   }
 
   /**
@@ -584,6 +586,10 @@ export class PDF {
 
   // ---- Inside --------------------------------------------------------------------------------
 
+  #report(progress: Progress | undefined, done: number, total: number): void {
+    if (progress) this.#core.engine.pause(() => progress(done, total));
+  }
+
   #page(num: number): Page {
     let page = this.#made.get(num);
     if (!page) {
@@ -607,10 +613,6 @@ export class PDF {
     const at = this.#core.value<{ at: [number, string] }>(0, "Root")?.at;
     if (!at) throw new PdfError("the document has no catalog", "invalid");
     return at[0];
-  }
-
-  #infoEntries(): [string, Value][] {
-    return this.#core.value<{ d?: [string, Value][] }>(0, "Info")?.d ?? [];
   }
 
   /** Runs something that needs another document, with that document inside this engine. */
@@ -668,7 +670,7 @@ export class Page {
 
   /** What a viewer shows as page number, such as `iv` or `A-3`. */
   get label(): string {
-    return this.#core.json<string[]>("labels")[this.index] ?? "";
+    return this.#core.labels[this.index] ?? "";
   }
 
   /** Clockwise turn: 0, 90, 180 or 270. */
@@ -796,11 +798,6 @@ function selectFrom(selection: PageSelection | undefined, count: number): number
     if (!Number.isInteger(i) || i < 0 || i >= count) throw new ArgumentError(`the source has no page ${i}: it has ${count} pages, and they count from 0`);
   }
   return list;
-}
-
-function textOf(value: Value | undefined): string | undefined {
-  if (typeof value === "object" && value !== null) return "t" in value ? value.t : "n" in value ? nameText(value.n) : undefined;
-  return value === undefined || value === null ? undefined : String(value);
 }
 
 function opacityOf(options: PlaceOptions): number {

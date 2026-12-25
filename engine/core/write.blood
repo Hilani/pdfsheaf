@@ -312,11 +312,35 @@ priv fn Doc.fingerprint(d: Doc, o: Obj) -> Option<Vec<u8>> {
     .Some(h.finish()[..].to_vec())
 }
 
+/// Makes null of references to numbers after the last object, because that is what they mean. The next
+/// object that is added gets such a number, and an old reference must not lead to it.
+pub fn Doc.drop_dangling(mut d: Doc) {
+    let end = d.index.len()
+    let to: Vec<u32> = []
+    for i in 0..d.objs.len() {
+        if !refers_past(d.objs[i], end) { continue }
+        if to.is_empty() { to = Vec.filled(end, 0u32) }
+        let o = std.mem.replace(mut d.objs[i], .Null)
+        d.objs[i] = redirect(to, move o)
+    }
+}
+
+priv fn refers_past(o: Obj, end: u64) -> bool {
+    match o {
+        .Ref { num, .. } => num.to_u64() >= end
+        .Array(xs) => { for x in xs { if refers_past(x, end) { return true } }; false }
+        .Dict(d) => { for e in d.items { if refers_past(e.val, end) { return true } }; false }
+        .Stream(s) => { for e in s.dict.items { if refers_past(e.val, end) { return true } }; false }
+        _ => false
+    }
+}
+
+/// Leads references to `to[number]`, when that is not zero. References past the end of `to` become null.
 priv fn redirect(to: [u32], move o: Obj) -> Obj {
     match move o {
         .Ref { num, gen } => {
             let n = num.to_u64()
-            if n < to.len() && to[n] != 0 { Obj.Ref { num: to[n], gen: 0 } } else { Obj.Ref { num, gen } }
+            if n >= to.len() { Obj.Null } else if to[n] != 0 { Obj.Ref { num: to[n], gen: 0 } } else { Obj.Ref { num, gen } }
         }
         .Array(xs) => {
             let out: Vec<Obj> = Vec.with_capacity(xs.len())
