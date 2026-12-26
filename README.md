@@ -13,6 +13,10 @@ JavaScript API, hard limits for files you do not trust, and [changes to the engi
 npm install pdfsheaf
 ```
 
+<!-- before npm -->
+Version 0.1 is not on npm yet. Until then, clone this repository and run `npm ci && npm run build && npm pack`: that gives a file which `npm install` takes.
+<!-- /before npm -->
+
 ```js
 import { readFile, writeFile } from "node:fs/promises";
 import { PDF } from "pdfsheaf";
