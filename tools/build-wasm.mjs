@@ -35,6 +35,8 @@ if (clang !== CLANG_MAJOR) console.warn(`clang ${clang ?? "?"} is not ${CLANG_MA
 mkdirSync(join(ROOT, "build"), { recursive: true });
 // What Blood keeps from the last build changes a few constants in the next one. A build from nothing always gives the same file.
 rmSync(join(ROOT, "engine", ".blood"), { recursive: true, force: true });
+// The checker that the tests of the engine use. Its commit and its digest are in engine/package.lock. Blood wants it before it builds anything.
+execFileSync(blood, ["pkg", "fetch"], { cwd: join(ROOT, "engine"), stdio: ["ignore", "ignore", "inherit"] });
 const raw = join(ROOT, "build", "engine.wasm");
 execFileSync(blood, ["build", "bpypdf.cabi", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "--opt", "z", "-o", raw], {
   cwd: join(ROOT, "engine"),
