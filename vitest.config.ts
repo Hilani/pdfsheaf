@@ -1,9 +1,10 @@
+import { join } from "node:path";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 
 /** The same tests in every runtime, each with the file that its users get. `BROWSERS=chromium,firefox,webkit` picks the browsers. */
-const dist = (name: string) => ({ alias: { pdfsheaf: new URL(`./dist/${name}.js`, import.meta.url).pathname } });
+const dist = (name: string) => ({ alias: { pdfsheaf: join(import.meta.dirname, "dist", `${name}.js`) } });
 const browsers = (process.env["BROWSERS"] ?? "chromium").split(",") as ("chromium" | "firefox" | "webkit")[];
 
 export default defineConfig({
