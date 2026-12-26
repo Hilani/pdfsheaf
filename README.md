@@ -54,7 +54,7 @@ npx pdfsheaf audit unknown.pdf
 
 ## See it work
 
-The [demo page](demo) searches, merges, labels, fills, cleans and encrypts PDFs in the browser. It has no server to send a file to. Start it with
+The [demo page](https://pdfsheaf-demo.alawaqtiha.workers.dev) searches, merges, labels, fills, cleans and encrypts PDFs in the browser. It has no server to send a file to. Start it with
 `npm ci && npm run build && node tools/build-demo.mjs --serve`.
 
 <picture>
