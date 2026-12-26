@@ -12,7 +12,7 @@ body:
   - type: input
     attributes:
       label: Version of pdfsheaf, and where it runs
-      placeholder: 0.1.0, Cloudflare Workers
+      placeholder: 0.1.1, Cloudflare Workers
     validations: { required: true }
   - type: textarea
     attributes:

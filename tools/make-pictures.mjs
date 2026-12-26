@@ -57,13 +57,13 @@ const banner = page(1280, 360, `
   <svg viewBox="0 0 1280 360">${sheaf(985, 180, 262, { x: 0, w: 1280, h: 118 })}</svg>
   <div class="name" style="left:66px;top:120px;font-size:108px">pdfsheaf</div>
   <div class="line" style="left:70px;top:34px;font-size:31px;line-height:1.25;width:640px">Read and edit PDFs in Node.js,<br>browsers and Cloudflare Workers</div>
-  <div class="small" style="left:70px;top:262px;font-size:24px;line-height:1.35;width:640px">One small WebAssembly file. No server, no dependencies,<br>and hard limits for files you do not trust.</div>`);
+  <div class="small" style="left:70px;top:262px;font-size:24px;line-height:1.35;width:640px">Engine written in Blood. No server, no dependencies,<br>and hard limits for files you do not trust.</div>`);
 
 const social = page(1280, 640, `
   <svg viewBox="0 0 1280 640">${sheaf(965, 330, 400, { x: 0, w: 1280, h: 176 })}</svg>
   <div class="name" style="left:74px;top:243px;font-size:162px">pdfsheaf</div>
   <div class="line" style="left:80px;top:56px;font-size:46px;line-height:1.2;width:600px">Read and edit PDFs in<br>Node.js, browsers and<br>Cloudflare Workers</div>
-  <div class="small" style="left:80px;top:470px;font-size:34px;line-height:1.35;width:560px">One small WebAssembly file, no dependencies, BSD licence</div>`);
+  <div class="small" style="left:80px;top:470px;font-size:34px;line-height:1.35;width:560px">PDF engine written in Blood.<br>No server, no dependencies</div>`);
 
 const browser = await chromium.launch();
 const { server, port } = await serve();

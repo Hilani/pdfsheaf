@@ -1,8 +1,8 @@
 {
   "name": "pdfsheaf",
-  "version": "0.1.0",
-  "description": "Read, search, merge, split, stamp, fill, encrypt and clean PDFs in Node.js, browsers and Cloudflare Workers. One small WebAssembly file, no dependencies.",
-  "keywords": ["pdf", "merge", "split", "extract", "text", "search", "forms", "encrypt", "sanitize", "stamp", "watermark", "wasm", "webassembly", "cloudflare-workers", "edge", "browser"],
+  "version": "0.1.1",
+  "description": "Read, search, merge, split, stamp, fill, encrypt and clean PDFs in Node.js, browsers and Cloudflare Workers. The engine is written in Blood and compiled to WebAssembly. No dependencies.",
+  "keywords": ["pdf", "merge", "split", "extract", "text", "search", "forms", "encrypt", "sanitize", "stamp", "watermark", "blood", "wasm", "webassembly", "cloudflare-workers", "edge", "browser"],
   "license": "BSD-3-Clause",
   "author": "Ahmad Hilani (https://github.com/Hilani)",
   "repository": { "type": "git", "url": "git+https://github.com/Hilani/pdfsheaf.git" },

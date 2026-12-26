@@ -82,6 +82,15 @@ describe("the documentation", () => {
     expect(Math.abs(said - size), `it is ${size}`).toBeLessThan(5);
   });
 
+  it("tells how much of it is Blood", () => {
+    const lines = (folder: string, end: string): number => (readdirSync(join(root, folder), { recursive: true }) as string[])
+      .filter((f) => f.endsWith(end) && !f.includes(".blood/") && !f.startsWith(".blood")).reduce((sum, f) => sum + read(`${folder}/${f}`).split("\n").length - 1, 0);
+    for (const [mark, count] of [["blood", lines("engine", ".blood")], ["typescript", lines("src", ".ts")]] as const) {
+      const said = Number(new RegExp(`<!-- ${mark} -->([\\d,]+)<!--`).exec(read("README.md"))?.[1]?.replace(",", ""));
+      expect(Math.abs(said - count) / count, `${mark}: ${count} lines`).toBeLessThan(0.02);
+    }
+  });
+
   it("names every method and option of the API", () => {
     const text = read("docs/api.md");
     const methods = ["PDF", "Page"].flatMap((name) => Object.getOwnPropertyNames((api as unknown as Record<string, { prototype: object }>)[name]?.prototype));

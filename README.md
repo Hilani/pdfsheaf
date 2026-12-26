@@ -1,13 +1,13 @@
-<img src="docs/images/banner.png" alt="pdfsheaf: read and edit PDFs in Node.js, browsers and Cloudflare Workers" width="1280">
+<img src="docs/images/banner.png" alt="pdfsheaf: read and edit PDFs in Node.js, browsers and Cloudflare Workers. Engine written in Blood" width="1280">
 
 # pdfsheaf
 
 **Read, search, merge, split, stamp, fill, encrypt and clean PDFs in Node.js, browsers and Cloudflare Workers.**
+The PDF engine is written in **[Blood](https://github.com/anomalyco/blood)** and compiled to WebAssembly.
 One small package: <!-- size -->510 KB<!-- /size --> with gzip, no server, no native add-on, no dependencies.
 
-The PDF engine is [bpypdf](https://github.com/qnoox/bpypdf) by qnoox (BSD-3-Clause), written in
-[Blood](https://github.com/anomalyco/blood) and compiled to WebAssembly. pdfsheaf is an independent project on top of it. It adds the
-JavaScript API, hard limits for files you do not trust, and [changes to the engine](engine/CHANGES.md).
+Most of the engine is [bpypdf](https://github.com/qnoox/bpypdf) 0.1 by qnoox (BSD-3-Clause). pdfsheaf is an independent project on top of it. It adds
+[2,400 lines of Blood](engine/CHANGES.md), hard limits for files you do not trust, and the JavaScript API.
 
 ```sh
 npm install pdfsheaf
@@ -64,6 +64,16 @@ It also shows what a file can do besides showing pages, here a hidden program an
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-clean-dark.png">
   <img src="docs/images/demo-clean-light.png" alt="The Clean tab of the demo page: it lists an embedded file called setup.exe and an unsafe link, with a button to remove them" width="100%">
 </picture>
+
+## Written in Blood
+
+Blood does the work: <!-- blood -->10,700<!-- /blood --> lines in [engine/](engine), tests included, that parse, repair, search, change, encrypt and write PDFs.
+8,300 of them come from bpypdf as they are. `blood build` turns all of it into one WebAssembly file.
+
+Around it are <!-- typescript -->2,900<!-- /typescript --> lines of TypeScript in [src/](src). They check the arguments and hand data in and out, so that you can call the
+engine from JavaScript.
+
+GitHub's language bar does not know Blood yet. It leaves these files out and only counts the TypeScript, the tests and the tools.
 
 ## What it does
 

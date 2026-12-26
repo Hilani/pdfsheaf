@@ -1,5 +1,5 @@
 # For compare_text.py and check.py
 numpy==2.5.3
 pillow==13.0.0
-pypdf==6.21.4
+pypdf==7.4.2
 pypdfium2==5.15.2
