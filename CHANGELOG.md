@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1 (not released yet)
+## 0.1.1 (2026-12-26)
 
 The first version on npm. 0.1.0 has the same code, but its release did not reach npm.
 
