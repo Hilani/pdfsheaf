@@ -13,6 +13,7 @@ const repository = url.replace(/^git\+/, "").replace(/\.git$/, "");
 const raw = repository.replace("https://github.com/", "https://raw.githubusercontent.com/");
 const file = join(root, "README.md");
 const text = readFileSync(file, "utf8")
+  .replace(/<!-- before npm -->[\s\S]*?<!-- \/before npm -->\n+/, "")
   .replace(/((?:src|srcset)=")(?!https?:)([^"]+")/g, (_, a, b) => `${a}${raw}/${tag}/${b}`)
   .replace(/(\]\()(?!https?:|#)([^)]+\))/g, (_, a, b) => `${a}${repository}/blob/${tag}/${b}`);
 writeFileSync(file, text);
